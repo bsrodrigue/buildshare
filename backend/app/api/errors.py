@@ -9,6 +9,9 @@ from fastapi.routing import APIRoute
 from app.libs.errors import AppError, ErrorCode
 
 _STATUS = {
+    ErrorCode.STALE_UPLOAD: 409,
+    ErrorCode.UNAVAILABLE: 503,
+    ErrorCode.INTERNAL: 500,
     ErrorCode.AUTH_INSUFFICIENT_PERMISSIONS: 403,
     ErrorCode.RESOURCE_NOT_FOUND: 404,
     ErrorCode.PROJECT_NOT_FOUND: 404,

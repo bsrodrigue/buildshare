@@ -16,11 +16,15 @@ The package remains `com.buildshare`. Existing Expo credentials and preferences 
 
 - **Projects** opens applications and their release history. Administrators can manage membership, edit project details and assign release tags.
 - **Upload APK** uses the system document picker. Review the parsed package and version. When the signing certificate changes, choose a separate application or explicitly replace the correct signature.
-- **Activity** lists processing jobs. Refresh to check progress and tap a completed build to open its application.
+- **Activity** lists processing jobs. Refresh to check progress, resume review of an analyzed APK, cancel a pending job or open a completed build.
 - **Feedback** supports drafts, publication, discussion, resolution and reopening.
 - **Inbox** groups invitations and notifications. **Account** shows the configured server and sign-out action.
 
 The client uses Android Keystore to protect the refresh token. Downloads use the system save dialog. The app requests no broad filesystem or package installation permissions. The interface follows the system theme and includes English and French resources. Some status labels and server messages use their original API language.
+
+WorkManager schedules transfers when connected. Each upload keeps its idempotency key through retries. Downloads are staged in the app cache and checked against the expected SHA-256 and size before export. Allow enough free space for the temporary copy. Long transfers remain subject to Android background execution limits.
+
+Safe HTTP operations retry temporary connection failures and HTTP 408, 429, 502, 503 and 504 up to three times with jitter. Numeric Retry-After delays up to 30 seconds are honored. WorkManager can retry a temporary transfer failure twice more. Project creation, invitations and other non-idempotent writes require user review after an uncertain result.
 
 ## Testing
 

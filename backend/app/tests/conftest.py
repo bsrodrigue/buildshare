@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Generator
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -9,7 +10,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.database import Base, get_db
@@ -29,9 +29,8 @@ if postgres:
     if test_engine.dialect.name != "postgresql":
         raise ValueError("BUILDSHARE_TEST_POSTGRES must be a PostgreSQL URL")
 else:
-    test_engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    folder = TemporaryDirectory()
+    test_engine = create_engine(f"sqlite:///{folder.name}/tests.db")
 
 
 @pytest.fixture(scope="session", autouse=True)

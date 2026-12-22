@@ -42,9 +42,9 @@ uv run uvicorn app.main:app --reload
 ### Worker Celery
 
 ```bash
-npm run celery
-# ou
-uv run celery -A app.tasks.celery_app worker -l info
+uv run celery -A app.tasks.celery_app:celery_app worker -l info
+# Dans un autre terminal, une instance pour la reprise et le nettoyage
+uv run celery -A app.tasks.celery_app:celery_app beat -l info
 ```
 
 ### Qualité du code

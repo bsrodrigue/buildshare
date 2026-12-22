@@ -1,6 +1,12 @@
 package com.buildshare
 
 import android.content.res.Configuration
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.work.*
+import java.util.UUID
 import androidx.core.view.WindowCompat
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import android.graphics.Typeface
@@ -25,6 +31,11 @@ import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
+class Navigation : ViewModel() {
+    val history = mutableListOf<MainActivity.() -> Unit>()
+    val drafts = mutableMapOf<String,List<String>>()
+}
+
 class MainActivity : AppCompatActivity() {
     lateinit var api: Api
     private lateinit var toolbar: MaterialToolbar
@@ -33,25 +44,87 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     lateinit var body: LinearLayout
     private val worker = Executors.newSingleThreadExecutor()
-    private val history = mutableListOf<() -> Unit>()
+    private val navigation by lazy { ViewModelProvider(this)[Navigation::class.java] }
+    private val history get() = navigation.history
+    private val transfers by lazy { WorkManager.getInstance(this) }
+    private val pending by lazy { getSharedPreferences("transfers",MODE_PRIVATE) }
+    private lateinit var transferBar: LinearLayout
+    private var expectedHash = ""
+    private var expectedSize = -1L
+    private var generation = 0
+    private var current: java.util.concurrent.Future<*>? = null
+    private var activeForm: String? = null
+    private var formFields = emptyList<EditText>()
+    private fun transfer(uri: Uri, upload: Boolean) {
+        val flag = if (upload) Intent.FLAG_GRANT_READ_URI_PERMISSION else Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { contentResolver.takePersistableUriPermission(uri,flag) }
+        val input = Data.Builder().putString("uri",uri.toString())
+            .putString("session",(api.session as Session).generation)
+            .putInt("project",if (upload) project else 0)
+            .putInt("artifact",artifact).putString("hash",expectedHash).putLong("size",expectedSize).build()
+        val request = OneTimeWorkRequest.Builder(Transfer::class.java).setInputData(input)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        pending.edit().putString(request.id.toString(),uri.toString()).apply()
+        transfers.enqueue(request)
+        observe(request.id)
+    }
+
+    private fun observe(id: UUID) {
+        val button = MaterialButton(this).apply {
+            text = getString(R.string.cancel_transfer)
+            setOnClickListener { transfers.cancelWorkById(id) }
+        }
+        transferBar.addView(button)
+        transfers.getWorkInfoByIdLiveData(id).observe(this) { info ->
+            if (info == null || !info.state.isFinished || !pending.contains(id.toString())) return@observe
+            transferBar.removeView(button)
+            val uri = Uri.parse(pending.getString(id.toString(),null))
+            pending.edit().remove(id.toString()).apply()
+            if (pending.all.values.none { it == uri.toString() }) {
+                for (flag in listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION,Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                    runCatching { contentResolver.releasePersistableUriPermission(uri,flag) }
+            }
+            if (!api.session.signedIn || info.state == WorkInfo.State.CANCELLED) return@observe
+            val job = info.outputData.getString("job")
+            when {
+                info.state == WorkInfo.State.FAILED -> note(info.outputData.getString("error") ?: getString(R.string.unable_to_connect))
+                job == null -> note(getString(R.string.apk_saved))
+                !busy -> runTask({ api.call("binaries/analyze-apk/$job/","POST") }) { review(it) }
+                else -> note(getString(R.string.review_activity))
+            }
+        }
+    }
+    private fun stopRequest() {
+        if (!busy) return
+        generation++
+        current?.cancel(true)
+        api.cancel()
+        busy = false
+        progress.visibility = View.INVISIBLE
+    }
     private var busy = false
     private var project = 0
     private var artifact = 0
     private val pick = registerForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) runTask({ api.upload(project) { requireNotNull(contentResolver.openInputStream(uri)) } }) { review(it) }
+        if (uri != null) transfer(uri,true)
     }
     private val save = registerForActivityResult(CreateDocument("application/vnd.android.package-archive")) { uri ->
-        if (uri != null) runTask({ api.download(artifact) { requireNotNull(contentResolver.openOutputStream(uri,"wt")) } }) { note(getString(R.string.apk_saved)) }
+        if (uri != null) transfer(uri,false)
     }
     fun upload(id: Int) {
         project = id
         pick.launch(arrayOf("*/*"))
     }
-    fun download(id: Int) {
+    fun download(id: Int, hash: String, size: Long) {
+        expectedHash = hash
+        expectedSize = size
         artifact = id
         save.launch("build-$id.apk")
     }
     override fun onSaveInstanceState(out: Bundle) {
+        activeForm?.let { navigation.drafts[it] = formFields.map { field -> field.text.toString() } }
+        out.putString("hash",expectedHash)
+        out.putLong("size",expectedSize)
         out.putInt("tab", nav.selectedItemId)
         out.putInt("project", project)
         out.putInt("artifact", artifact)
@@ -64,6 +137,8 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightStatusBars = light
             isAppearanceLightNavigationBars = light
         }
+        expectedHash = state?.getString("hash").orEmpty()
+        expectedSize = state?.getLong("size") ?: -1
         project = state?.getInt("project") ?: 0
         artifact = state?.getInt("artifact") ?: 0
         api = Api(Session(applicationContext))
@@ -82,25 +157,36 @@ class MainActivity : AppCompatActivity() {
             menu.add(0,2,1,getString(R.string.activity)).setIcon(R.drawable.activity)
             menu.add(0,3,2,getString(R.string.inbox)).setIcon(R.drawable.inbox)
             menu.add(0,4,3,getString(R.string.account)).setIcon(R.drawable.account)
-            setOnItemSelectedListener { if (busy) false else { rootPage(it.itemId); true } }
+            setOnItemSelectedListener { stopRequest(); rootPage(it.itemId); true }
         }
         root.addView(toolbar)
         root.addView(progress)
+        transferBar = column()
+        root.addView(transferBar)
         root.addView(scroll, LinearLayout.LayoutParams(-1,0,1f))
         root.addView(nav)
         setContentView(root)
         onBackPressedDispatcher.addCallback(this) {
-            if (!busy) {
+            stopRequest()
+            run {
                 if (!api.session.signedIn) finish()
                 else if (history.size > 1) back()
                 else if (nav.selectedItemId != 1) rootPage(1)
                 else finish()
             }
         }
-        if (api.session.signedIn) rootPage(state?.getInt("tab",1) ?: 1) else login()
+        val tab = state?.getInt("tab",1) ?: 1
+        if (!api.session.signedIn) login()
+        else if (history.isEmpty()) rootPage(tab)
+        else {
+            nav.menu.findItem(tab).isChecked = true
+            refresh()
+        }
+        pending.all.keys.forEach { observe(UUID.fromString(it)) }
     }
 
     override fun onDestroy() {
+        stopRequest()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -117,14 +203,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-    fun push(screen: () -> Unit) {
+    fun push(screen: MainActivity.() -> Unit) {
         if (busy) return
         history.add(screen)
         screen()
     }
-    fun refresh() = history.last().invoke()
+    fun pagination(offset: Int, count: Int, screen: MainActivity.(Int) -> Unit) {
+        fun go(start: Int) {
+            if (busy) return
+            history[history.lastIndex] = { screen(start) }
+            refresh()
+        }
+        if (offset > 0) action(getString(R.string.previous_page)) { go(offset - PAGE_SIZE) }
+        if (count > PAGE_SIZE) action(getString(R.string.next_page)) { go(offset + PAGE_SIZE) }
+    }
+
+    fun refresh() = history.last().invoke(this)
     fun back() {
-        if (busy) return
+        stopRequest()
         if (history.size > 1) history.removeAt(history.lastIndex)
         refresh()
     }
@@ -143,7 +239,7 @@ class MainActivity : AppCompatActivity() {
         }
         nav.visibility = if (api.session.signedIn) View.VISIBLE else View.GONE
         if (api.session.signedIn && title != getString(R.string.review_apk)) toolbar.menu.add(getString(R.string.refresh)).setIcon(R.drawable.refresh).apply {
-            setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
+            setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM)
             setOnMenuItemClickListener { if (!busy) refresh(); true }
         }
     }
@@ -153,10 +249,11 @@ class MainActivity : AppCompatActivity() {
         currentFocus?.let { WindowCompat.getInsetsController(window,it).hide(WindowInsetsCompat.Type.ime()) }
         busy = true
         progress.visibility = View.VISIBLE
-        worker.execute {
+        val token = ++generation
+        current = worker.submit {
             val result = runCatching(work)
             runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
+                if (isDestroyed || isFinishing || token != generation) return@runOnUiThread
                 busy = false
                 progress.visibility = View.INVISIBLE
                 result.mapCatching(done).onFailure {
@@ -227,9 +324,14 @@ class MainActivity : AppCompatActivity() {
 
     fun form(title: String, vararg fields: Pair<String,String>, submit: (List<String>) -> Unit) {
         val container = column(20)
-        val edits = fields.map { field(it.first,it.second,container) }
+        val key = history.size.toString()+toolbar.title+title
+        val draft = navigation.drafts.remove(key)
+        val edits = fields.mapIndexed { i,item -> field(item.first,draft?.getOrNull(i) ?: item.second,container) }
+        activeForm = key
+        formFields = edits
         val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton(getString(R.string.cancel),null).setPositiveButton(getString(R.string.save),null).show()
+        dialog.setOnDismissListener { activeForm = null; formFields = emptyList() }
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             val values = edits.map { it.text.toString().trim() }
             if (values.first().isBlank()) edits.first().error = getString(R.string.required)
@@ -242,6 +344,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun login(register: Boolean = false, address: String = api.session.server, userEmail: String = "") {
+        navigation.drafts.clear()
         history.clear()
         page("")
         body.setPadding(dp(22),dp(40),dp(22),dp(24))
@@ -273,7 +376,7 @@ class MainActivity : AppCompatActivity() {
     fun account() {
         page(getString(R.string.account))
         label(api.session.server)
-        action(getString(R.string.sign_out)) { api.session.clear(); login() }
+        action(getString(R.string.sign_out)) { pending.all.keys.forEach { transfers.cancelWorkById(UUID.fromString(it)) }; api.session.clear(); login() }
         runTask({ api.call("auth/me/") }) { card("${it.text("first_name")} ${it.text("last_name")}".trim().ifEmpty { getString(R.string.profile) },it.text("email")) }
     }
 }

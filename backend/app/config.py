@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     )
 
     # Server
-    DEBUG: bool = True
+    DEBUG: bool = False
     ALLOWED_HOSTS: list[str] = ["*"]
     CORS_ORIGINS: list[str] = ["*"]
     PUBLIC_URL: str = ""
@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
 
     # Storage
-    STORAGE_BACKEND: str = "s3"
+    STORAGE_BACKEND: str | None = None
     STORAGE_LOCAL_PATH: str = "./data/storage"
 
     # Cloudflare R2 / S3-compatible

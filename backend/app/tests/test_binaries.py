@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from unittest.mock import patch
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 
+from app.distribution.metadata import AndroidMetadata
 from app.models.project import Project
+from app.models.task_job import TaskJob
 
 
 def _app_id(client, auth_headers, project):
@@ -246,10 +249,26 @@ class TestProcessAPK:
             headers=auth_headers,
             json={"project_id": project.id, "idempotency_key": "process-test"},
         )
-        return resp.json()
+        job = resp.json()
+        with (
+            patch("app.ingestion.analysis.staged_apk"),
+            patch("app.api.ingestion.AndroidBinaryService") as parser,
+        ):
+            parser.return_value.parse_metadata.return_value = AndroidMetadata(
+                "pkg", 1, "1", "App", "sig", False, "arm", "abc", 3
+            )
+            assert (
+                client.post(
+                    f"/api/binaries/analyze-apk/{job['job_id']}/", headers=auth_headers
+                ).status_code
+                == 200
+            )
+        return job
 
     @patch("app.api.ingestion.process_apk_task.delay")
-    def test_process_apk_with_resolution(self, mock_delay, client, auth_headers, project):
+    def test_process_apk_with_resolution(
+        self, mock_delay, client, auth_headers, project, db_session
+    ):
         job = self._create_job(client, auth_headers, project)
         resp = client.post(
             "/api/binaries/process-apk/",
@@ -263,13 +282,15 @@ class TestProcessAPK:
             },
         )
         assert resp.status_code == 202
-        mock_delay.assert_called_once()
-        _, kwargs = mock_delay.call_args
+        mock_delay.assert_called_once_with(job_id=job["job_id"])
+        kwargs = db_session.get(TaskJob, UUID(job["job_id"])).input_data["command"]
         assert kwargs["resolution"]["action"] == "create_sibling"
         assert kwargs["resolution"]["tag"] == "debug"
 
     @patch("app.api.ingestion.process_apk_task.delay")
-    def test_process_apk_without_resolution(self, mock_delay, client, auth_headers, project):
+    def test_process_apk_without_resolution(
+        self, mock_delay, client, auth_headers, project, db_session
+    ):
         job = self._create_job(client, auth_headers, project)
         resp = client.post(
             "/api/binaries/process-apk/",
@@ -277,9 +298,24 @@ class TestProcessAPK:
             json={"job_id": job["job_id"]},
         )
         assert resp.status_code == 202
-        mock_delay.assert_called_once()
-        _, kwargs = mock_delay.call_args
+        mock_delay.assert_called_once_with(job_id=job["job_id"])
+        kwargs = db_session.get(TaskJob, UUID(job["job_id"])).input_data["command"]
         assert kwargs["resolution"] == {}
+        assert (
+            client.post(
+                "/api/binaries/process-apk/", headers=auth_headers, json={"job_id": job["job_id"]}
+            ).status_code
+            == 202
+        )
+        assert (
+            client.post(
+                "/api/binaries/process-apk/",
+                headers=auth_headers,
+                json={"job_id": job["job_id"], "title": "changed"},
+            ).status_code
+            == 409
+        )
+        mock_delay.assert_called_once()
 
     def test_process_apk_not_found(self, client, auth_headers):
         resp = client.post(

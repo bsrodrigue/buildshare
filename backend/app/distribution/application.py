@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.libs.errors import AppError, ErrorCode
 from app.models.binary import (
@@ -14,18 +14,32 @@ from app.models.binary import (
 from app.models.project import Project, UserProjectProfile
 from app.models.user import User
 from app.notifications.delivery import notify_project_members
-from app.projects.application import check_is_project_admin, check_is_project_member, project_find
+from app.projects.application import (
+    check_is_project_admin,
+    check_is_project_member,
+    lock_project,
+    project_find,
+)
 
 
-def application_list(db: Session, *, project: Project) -> list[Application]:
-    stmt = select(Application).where(Application.project_id == project.id)
-    return list(db.execute(stmt).scalars().all())
+def application_list(
+    db: Session, *, limit: int, offset: int, project: Project
+) -> list[Application]:
+    stmt = (
+        select(Application)
+        .options(selectinload(Application.releases))
+        .where(Application.project_id == project.id)
+        .order_by(Application.id)
+    )
+    return list(db.execute(stmt.limit(limit).offset(offset)).scalars().all())
 
 
-def application_list_for_user(db: Session, *, user: User, project_id: int) -> list[Application]:
+def application_list_for_user(
+    db: Session, *, limit: int, offset: int, user: User, project_id: int
+) -> list[Application]:
     project = project_find(db, project_id=project_id)
     check_is_project_member(db, user=user, project=project)
-    return application_list(db, project=project)
+    return application_list(db, project=project, limit=limit, offset=offset)
 
 
 def application_latest_release(application: Application) -> Release | None:
@@ -59,6 +73,7 @@ def application_create(
 ) -> Application:
     check_is_project_admin(db, user=user, project=project)
 
+    lock_project(db, project.id)
     app = Application(
         project_id=project.id,
         app_id=app_id,
@@ -168,11 +183,21 @@ def artifact_create(
     return artifact
 
 
-def release_tag_list(db: Session, *, user: User, project_id: int) -> list[ReleaseTag]:
+def release_tag_list(
+    db: Session, *, limit: int, offset: int, user: User, project_id: int
+) -> list[ReleaseTag]:
     project = project_find(db, project_id=project_id)
     check_is_project_member(db, user=user, project=project)
     return list(
-        db.execute(select(ReleaseTag).where(ReleaseTag.project_id == project.id)).scalars().all()
+        db.execute(
+            select(ReleaseTag)
+            .where(ReleaseTag.project_id == project.id)
+            .order_by(ReleaseTag.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        .scalars()
+        .all()
     )
 
 
@@ -192,6 +217,8 @@ def release_tag_delete(db: Session, *, user: User, tag_id: int) -> None:
     if not tag:
         raise AppError("Tag non trouvé.", ErrorCode.RESOURCE_NOT_FOUND)
     check_is_project_admin(db, user=user, project=tag.project)
+    lock_project(db, tag.project_id)
+    db.execute(delete(ReleaseTagAssociation).where(ReleaseTagAssociation.releasetag_id == tag.id))
     db.delete(tag)
     db.flush()
 
@@ -209,23 +236,29 @@ def release_get(db: Session, *, user: User, release_id: int) -> Release:
     return release
 
 
-def release_list(db: Session, *, user: User, application_id: int) -> list[Release]:
+def release_list(
+    db: Session, *, limit: int, offset: int, user: User, application_id: int
+) -> list[Release]:
     application = db.get(Application, application_id)
     if not application:
         raise AppError("Application non trouvée.", ErrorCode.APP_NOT_FOUND)
     check_is_project_member(db, user=user, project=application.project)
     stmt = (
         select(Release)
+        .options(
+            selectinload(Release.artifacts), selectinload(Release.tags), selectinload(Release.bugs)
+        )
         .where(Release.application_id == application_id)
         .order_by(Release.version_code.desc())
     )
-    return list(db.execute(stmt).scalars().all())
+    return list(db.execute(stmt.limit(limit).offset(offset)).scalars().all())
 
 
 def release_set_tags(db: Session, *, user: User, release_id: int, tag_ids: list[int]) -> Release:
     release = release_find(db, release_id=release_id)
     check_is_project_admin(db, user=user, project=release.application.project)
 
+    lock_project(db, release.application.project_id)
     valid = set(
         db.scalars(
             select(ReleaseTag.id).where(
@@ -258,6 +291,7 @@ def artifact_upload(
         raise AppError("Application non trouvée.", ErrorCode.APP_NOT_FOUND)
     check_is_project_admin(db, user=user, project=application.project)
 
+    lock_project(db, application.project_id)
     release = db.execute(
         select(Release).where(
             Release.application_id == application_id, Release.version_code == version_code

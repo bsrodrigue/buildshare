@@ -66,6 +66,7 @@ def test_native_apk_roundtrip(
     duplicate = client.post(BASE + f"analyze-apk/{again}/", headers=auth_headers).json()
     assert duplicate["decisions_needed"] == ["artifact_duplicate"]
     db_session.commit()
+    queue(db_session, again, analysis["hash"])
     with pytest.raises(AppError):
         task.run(str(again))
     with TestSessionLocal() as db:
@@ -80,10 +81,11 @@ def test_failed_storage_rolls_back(client, auth_headers, project, db_session, mo
     parser.parse_metadata.return_value = AndroidMetadata(
         "pkg", 1, "1", "Test", "sig", False, "arm", "abc", 3
     )
+    queue(db_session, job, "abc")
     store = LocalStorageBackend()
     monkeypatch.setattr(store, "upload", Mock(side_effect=OSError("private storage error")))
     with pytest.raises(OSError):
-        process(TestSessionLocal, store, parser, job, {})
+        process(TestSessionLocal, store, parser, job)
     with TestSessionLocal() as db:
         assert db.scalar(select(Application)) is None
         assert db.scalar(select(Release)) is None
@@ -155,13 +157,13 @@ def test_override_requires_same_project(client, auth_headers, project, db_sessio
     parser.parse_metadata.return_value = AndroidMetadata(
         "pkg", 2, "2", "Test", "other", False, "arm", "def", 6
     )
+    queue(db_session, job, "def", {"action": "override", "application_id": foreign.id})
     with pytest.raises(AppError):
         process(
             TestSessionLocal,
             LocalStorageBackend(),
             parser,
             job,
-            {"action": "override", "application_id": foreign.id},
         )
     db_session.expire_all()
     assert foreign.app_signature == "orig"
@@ -181,3 +183,14 @@ def test_invalid_tag_cannot_cross_projects(client, auth_headers, project, db_ses
     )
     assert response.status_code == 400
     assert not release.tags
+
+
+def queue(db, job, digest, resolution=None):
+    row = db.get(TaskJob, job)
+    row.status = "QUEUED"
+    row.input_data = {
+        **row.input_data,
+        "hash": digest,
+        "command": {"resolution": resolution or {}, "title": None, "description": None},
+    }
+    db.commit()

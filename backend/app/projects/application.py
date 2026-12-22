@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, joinedload
 
 from app.libs.errors import AppError, ErrorCode
 from app.models.project import Project, ProjectInvitation, UserProjectProfile
@@ -12,14 +13,25 @@ from app.notifications.delivery import notification_create
 from app.projects.domain import authorize_removal
 
 
-def project_list(db: Session, *, user: User) -> list[Project]:
+def project_list(db: Session, *, limit: int, offset: int, user: User) -> list[tuple[Project, str]]:
     stmt = (
-        select(Project)
+        select(Project, UserProjectProfile.role)
         .join(UserProjectProfile)
         .where(UserProjectProfile.user_id == user.id)
         .distinct()
+        .order_by(Project.id)
     )
-    return list(db.execute(stmt).scalars().all())
+    return [(p, role) for p, role in db.execute(stmt.limit(limit).offset(offset))]
+
+
+def lock_project(db: Session, project_id: int) -> None:
+    # SQLite serializes writes but ignores SELECT FOR UPDATE.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(
+            update(Project).where(Project.id == project_id).values(updated_at=Project.updated_at)
+        )
+    else:
+        db.execute(select(Project.id).where(Project.id == project_id).with_for_update())
 
 
 def project_find(db: Session, *, project_id: int) -> Project:
@@ -82,11 +94,16 @@ def invitation_find(
     return invitation
 
 
-def invitation_list_pending(db: Session, *, user: User) -> list[ProjectInvitation]:
-    stmt = select(ProjectInvitation).where(
-        ProjectInvitation.email == user.email, ProjectInvitation.status == "PENDING"
+def invitation_list_pending(
+    db: Session, *, limit: int, offset: int, user: User
+) -> list[ProjectInvitation]:
+    stmt = (
+        select(ProjectInvitation)
+        .options(joinedload(ProjectInvitation.inviter), joinedload(ProjectInvitation.project))
+        .order_by(ProjectInvitation.id)
+        .where(ProjectInvitation.email == user.email, ProjectInvitation.status == "PENDING")
     )
-    return list(db.execute(stmt).scalars().all())
+    return list(db.execute(stmt.limit(limit).offset(offset)).scalars().all())
 
 
 def invitation_respond(db: Session, *, user: User, invitation_id: UUID, action: str) -> str:
@@ -102,15 +119,23 @@ def invitation_respond(db: Session, *, user: User, invitation_id: UUID, action: 
     raise AppError("Action non valide.", ErrorCode.VALIDATION_ERROR)
 
 
-def project_member_list(db: Session, *, user: User, project_id: int) -> list[UserProjectProfile]:
+def project_member_list(
+    db: Session, *, limit: int, offset: int, user: User, project_id: int
+) -> list[UserProjectProfile]:
     project = project_get(db, user=user, project_id=project_id)
-    stmt = select(UserProjectProfile).where(UserProjectProfile.project_id == project.id)
-    return list(db.execute(stmt).scalars().all())
+    stmt = (
+        select(UserProjectProfile)
+        .options(joinedload(UserProjectProfile.user))
+        .where(UserProjectProfile.project_id == project.id)
+        .order_by(UserProjectProfile.id)
+    )
+    return list(db.execute(stmt.limit(limit).offset(offset)).scalars().all())
 
 
 def invitation_send(
     db: Session, *, project: Project, inviter: User, email: str, role: str
 ) -> ProjectInvitation:
+    lock_project(db, project.id)
     check_is_project_admin(db, user=inviter, project=project)
     if role not in UserProjectProfile.Role.CHOICES:
         raise AppError("Invalid role.")
@@ -158,16 +183,28 @@ def invitation_send(
     return invitation
 
 
+def decide(db: Session, invitation: ProjectInvitation, user: User, status: str) -> None:
+    if invitation.email != user.email:
+        raise AppError("This invitation belongs to another account.")
+    lock_project(db, invitation.project_id)
+    changed = db.scalar(
+        update(ProjectInvitation)
+        .where(
+            ProjectInvitation.id == invitation.id,
+            ProjectInvitation.status == "PENDING",
+            ProjectInvitation.email == user.email,
+        )
+        .values(status=status)
+        .returning(ProjectInvitation.id)
+    )
+    if changed is None:
+        raise AppError("Invitation already handled.")
+
+
 def invitation_accept(
     db: Session, *, invitation: ProjectInvitation, user: User
 ) -> UserProjectProfile:
-    if invitation.email != user.email:
-        raise AppError("Cette invitation ne vous est pas destinée.")
-    if invitation.status != "PENDING":
-        raise AppError("Cette invitation n'est plus valide.")
-
-    invitation.status = "ACCEPTED"
-    db.flush()
+    decide(db, invitation, user, "ACCEPTED")
 
     existing_profile = db.execute(
         select(UserProjectProfile).where(
@@ -193,13 +230,7 @@ def invitation_accept(
 
 
 def invitation_reject(db: Session, *, invitation: ProjectInvitation, user: User) -> None:
-    if invitation.email != user.email:
-        raise AppError("Cette invitation ne vous est pas destinée.")
-    if invitation.status != "PENDING":
-        raise AppError("Cette invitation n'est plus valide.")
-
-    invitation.status = "REJECTED"
-    db.flush()
+    decide(db, invitation, user, "REJECTED")
 
 
 def project_membership_revoke(db: Session, *, project: Project, user: User, actor: User) -> None:
@@ -265,3 +296,17 @@ def check_is_project_member(db: Session, *, user: User, project: Project) -> Non
             "Vous n'êtes pas membre de ce projet.",
             ErrorCode.AUTH_INSUFFICIENT_PERMISSIONS,
         )
+
+
+def pending_invitations(db: Session, ids: list[UUID]) -> set[UUID]:
+    if not ids:
+        return set()
+    return set(
+        db.scalars(
+            select(ProjectInvitation.id).where(
+                ProjectInvitation.id.in_(ids),
+                ProjectInvitation.status == "PENDING",
+                ProjectInvitation.created_at > datetime.now(UTC) - timedelta(days=8),
+            )
+        )
+    )

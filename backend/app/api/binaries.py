@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -38,12 +38,12 @@ def _missing_param(name: str) -> HTTPException:
     )
 
 
-def _app_out(db: Session, user: User, app: Application) -> ApplicationOut:
+def _app_out(db: Session, user: User, app: Application, role: str | None = None) -> ApplicationOut:
     latest = binary_service.application_latest_release(app)
     return ApplicationOut(
         id=app.id,
         project=app.project_id,
-        project_role=get_user_role_in_project(db, user, app.project),
+        project_role=role or get_user_role_in_project(db, user, app.project),
         app_id=app.app_id,
         app_signature=app.app_signature,
         tag=app.tag,
@@ -91,20 +91,25 @@ def _artifact_out(a: Artifact) -> ArtifactOut:
 @router.get("/applications/", response_model=list[ApplicationOut])
 def list_applications(
     project_id: int | None = None,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[ApplicationOut]:
     if not project_id:
         raise _missing_param("project_id")
-    apps = binary_service.application_list_for_user(db, user=user, project_id=project_id)
-    return [_app_out(db, user, a) for a in apps]
+    apps = binary_service.application_list_for_user(
+        db, limit=limit, offset=offset, user=user, project_id=project_id
+    )
+    role = get_user_role_in_project(db, user, apps[0].project) if apps else None
+    return [_app_out(db, user, a, role) for a in apps]
 
 
 @router.post("/applications/", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
 def create_application(
     data: ApplicationInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ApplicationOut:
     project = project_find(db, project_id=data.project_id)
     app = binary_service.application_create(
@@ -122,8 +127,8 @@ def create_application(
 @router.get("/applications/{application_id}/", response_model=ApplicationOut)
 def get_application(
     application_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ApplicationOut:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     return _app_out(db, user, app)
@@ -133,8 +138,8 @@ def get_application(
 def update_application(
     application_id: int,
     data: ApplicationUpdateInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ApplicationOut:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     app = binary_service.application_update(
@@ -150,8 +155,8 @@ def update_application(
 @router.delete("/applications/{application_id}/", status_code=status.HTTP_204_NO_CONTENT)
 def delete_application(
     application_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> None:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     binary_service.application_delete(db, application=app, user=user)
@@ -163,20 +168,24 @@ def delete_application(
 @router.get("/releases/", response_model=list[ReleaseOut])
 def list_releases(
     application_id: int | None = None,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[ReleaseOut]:
     if not application_id:
         raise _missing_param("application_id")
-    releases = binary_service.release_list(db, user=user, application_id=application_id)
+    releases = binary_service.release_list(
+        db, limit=limit, offset=offset, user=user, application_id=application_id
+    )
     return [_release_out(r) for r in releases]
 
 
 @router.get("/releases/{release_id}/", response_model=ReleaseOut)
 def get_release(
     release_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ReleaseOut:
     return _release_out(binary_service.release_get(db, user=user, release_id=release_id))
 
@@ -185,8 +194,8 @@ def get_release(
 def patch_release(
     release_id: int,
     data: ReleasePatchInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ReleaseOut:
     if data.tag_ids is not None:
         release = binary_service.release_set_tags(
@@ -203,10 +212,14 @@ def patch_release(
 @router.get("/projects/{project_id}/tags/", response_model=list[ReleaseTagOut])
 def list_tags(
     project_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[ReleaseTagOut]:
-    tags = binary_service.release_tag_list(db, user=user, project_id=project_id)
+    tags = binary_service.release_tag_list(
+        db, limit=limit, offset=offset, user=user, project_id=project_id
+    )
     return [ReleaseTagOut(id=t.id, name=t.name, color=t.color) for t in tags]
 
 
@@ -218,8 +231,8 @@ def list_tags(
 def create_tag(
     project_id: int,
     data: ReleaseTagInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ReleaseTagOut:
     tag = binary_service.release_tag_create(
         db, user=user, project_id=project_id, name=data.name, color=data.color
@@ -230,8 +243,8 @@ def create_tag(
 @router.delete("/tags/{tag_id}/", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tag(
     tag_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> None:
     binary_service.release_tag_delete(db, user=user, tag_id=tag_id)
 
@@ -243,11 +256,12 @@ def delete_tag(
 def download_artifact(
     artifact_id: int,
     storage: StorageBackend = Depends(get_storage),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> StreamingResponse:
     artifact = binary_service.artifact_get(db, user=user, artifact_id=artifact_id)
 
+    db.commit()
     try:
         stream = storage.download(artifact.file_path)
     except (FileNotFoundError, IsADirectoryError) as exc:
@@ -268,8 +282,8 @@ def download_artifact(
 @router.post("/artifacts/upload/", response_model=ArtifactOut, status_code=status.HTTP_201_CREATED)
 def upload_artifact(
     data: ArtifactInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> ArtifactOut:
     artifact = binary_service.artifact_upload(
         db,

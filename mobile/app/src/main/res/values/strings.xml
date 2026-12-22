@@ -49,7 +49,7 @@
     <string name="you_re_all_caught_up">You\'re all caught up.</string>
     <string name="accept_invitation">Accept invitation</string>
     <string name="decline">Decline</string>
-    <string name="mark_all_as_read">Mark all as read</string>
+    <string name="mark_all_as_read">Mark page as read</string>
     <string name="releases">Releases</string>
     <string name="upload_build">Upload build</string>
     <string name="release_history">Release history</string>
@@ -96,4 +96,8 @@
     <string name="publish">Publish</string>
     <string name="reopen">Reopen</string>
     <string name="resolve">Resolve</string>
+    <string name="cancel_transfer">Cancel transfer</string>
+    <string name="review_activity">Open Activity to review your APK</string>
+    <string name="previous_page">Previous page</string>
+    <string name="next_page">Next page</string>
 </resources>

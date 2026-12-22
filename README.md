@@ -22,6 +22,15 @@ cd backend
 uv run celery -A app.tasks.celery_app:celery_app worker --loglevel=info
 ```
 
+Run one Celery Beat scheduler per deployment for recovery and storage cleanup. Start it from the repository root in a third terminal.
+
+```sh
+cd backend
+uv run celery -A app.tasks.celery_app:celery_app beat --loglevel=info
+```
+
+When upgrading, pause new submissions and drain the previous queue before switching the API and workers together. The new worker reads publication decisions from the database and receives only a job ID. Reanalyze unfinished legacy uploads before submission. See the [processing lifecycle](backend/ARCHITECTURE.md#publishing-a-build).
+
 The API runs at `http://127.0.0.1:8000`. Use `/docs` for interactive API documentation. From the Android emulator, enter `http://10.0.2.2:8000` in the debug app. For a physical device, use a reachable server URL. Set `PUBLIC_URL` to that URL for the QR code on the landing page.
 
 ## Configuration
@@ -36,7 +45,7 @@ Set environment variables or use a repository-root `.env`. Keep secrets out of s
 | `STORAGE_LOCAL_PATH` | Shared directory accessible by the API and worker |
 | `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | S3-compatible storage configuration |
 
-An empty S3 endpoint currently falls back to local storage. The default database and signing secret are for development. The backend generates one-time codes, but email delivery is not configured. Registration and sign-in work without email verification.
+Explicit S3 mode requires an endpoint. When the backend setting is omitted, a configured R2 endpoint selects S3, otherwise local storage is used. The default database and signing secret are for development. The backend generates one-time codes, but email delivery is not configured. Registration and sign-in work without email verification.
 
 ## Checks
 

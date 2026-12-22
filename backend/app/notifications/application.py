@@ -9,30 +9,26 @@ from sqlalchemy.orm import Session
 from app.libs.errors import AppError, ErrorCode
 from app.models.notification import Notification
 from app.models.user import User
-from app.projects.application import invitation_find
+from app.projects.application import pending_invitations
 
 
-def notification_list(db: Session, *, user: User) -> list[Notification]:
+def notification_list(db: Session, *, limit: int, offset: int, user: User) -> list[Notification]:
     stmt = (
         select(Notification)
         .where(Notification.user_id == user.id)
-        .order_by(Notification.created_at.desc())
+        .order_by(Notification.created_at.desc(), Notification.id)
     )
-    return list(db.execute(stmt).scalars().all())
+    return list(db.execute(stmt.limit(limit).offset(offset)).scalars().all())
 
 
-def notification_is_actionable(db: Session, *, notification: Notification) -> bool:
-    if notification.type != "PROJECT_INVITATION" or not notification.payload:
-        return False
-    invitation_id = notification.payload.get("invitation_id")
-    if not invitation_id:
-        return False
-    invitation = invitation_find(db, invitation_id=UUID(invitation_id), missing_ok=True)
-    return (
-        invitation is not None
-        and invitation.status == "PENDING"
-        and (datetime.now(UTC) - invitation.created_at.replace(tzinfo=UTC)).days <= 7
-    )
+def actionable_ids(db: Session, notifications: list[Notification]) -> set[UUID]:
+    invites = {
+        n.id: UUID(n.payload["invitation_id"])
+        for n in notifications
+        if n.type == "PROJECT_INVITATION" and n.payload and n.payload.get("invitation_id")
+    }
+    pending = pending_invitations(db, list(invites.values()))
+    return {key for key, value in invites.items() if value in pending}
 
 
 def notification_mark_as_read(db: Session, *, user: User, notification_id: UUID) -> Notification:

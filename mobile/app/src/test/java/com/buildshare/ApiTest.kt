@@ -62,4 +62,53 @@ class ApiTest {
         api.download(3) { saved }
         assertEquals("apk-bytes",saved.toString())
     }
+
+    private fun unavailable() {
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+    }
+
+    @Test fun retriesPagedReads() {
+        unavailable()
+        reply(200, "[]")
+        assertTrue(api.list("binaries/releases/?application_id=1",50).isEmpty())
+        assertEquals("/api/binaries/releases/?application_id=1&limit=51&offset=50",server.takeRequest().path)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun unsafeCreationIsNotReplayed() {
+        unavailable()
+        assertThrows(Api.Temporary::class.java) { api.call("projects/", "POST", json("title" to "Demo")) }
+        assertEquals(1,server.requestCount)
+    }
+
+    @Test fun resumesAnalyzedIntentWithSameKey() {
+        unavailable()
+        reply(201,"""{"job_id":"job","status":"ANALYZED"}""")
+        reply(200,"""{"job_id":"job"}""")
+        api.upload(4,"operation") { error("APK must not be uploaded again") }
+        val first = server.takeRequest().body.readUtf8()
+        assertTrue(first.contains("operation"))
+        assertEquals(first,server.takeRequest().body.readUtf8())
+        assertEquals("/api/binaries/analyze-apk/job/",server.takeRequest().path)
+    }
+
+    @Test fun verifiesDigestAndSizeBeforeExport() {
+        val temp = java.io.File.createTempFile("build",".apk")
+        try {
+            val digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            reply(200,"abc")
+            api.downloadVerified(1,temp,digest,3)
+            assertEquals("abc",temp.readText())
+            reply(200,"abd")
+            assertThrows(IllegalStateException::class.java) { api.downloadVerified(1,temp,digest,3) }
+            reply(200,"abc")
+            assertThrows(IllegalStateException::class.java) { api.downloadVerified(1,temp,digest,4) }
+        } finally { temp.delete() }
+    }
+
+    @Test fun transientRetriesAreBounded() {
+        repeat(4) { unavailable() }
+        assertThrows(Api.Temporary::class.java) { api.list("projects/") }
+        assertEquals(4, server.requestCount)
+    }
 }

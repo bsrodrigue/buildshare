@@ -43,7 +43,7 @@ def _user_out(user: User) -> UserOut:
 
 
 @router.post("/register/", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def register(data: RegisterInput, db: Session = Depends(get_db)) -> UserOut:
+def register(data: RegisterInput, db: Session = Depends(get_db, scope="function")) -> UserOut:
     user = user_create(
         db,
         email=data.email,
@@ -55,7 +55,7 @@ def register(data: RegisterInput, db: Session = Depends(get_db)) -> UserOut:
 
 
 @router.post("/login/", response_model=TokenOut)
-def login(data: LoginInput, db: Session = Depends(get_db)) -> dict[str, str]:
+def login(data: LoginInput, db: Session = Depends(get_db, scope="function")) -> dict[str, str]:
     user = authenticate_user(db, email=data.email, password=data.password)
     return create_tokens(user.id)
 
@@ -66,17 +66,17 @@ def refresh(data: RefreshInput) -> RefreshOut:
 
 
 @router.get("/me/", response_model=UserOut)
-def me(user: User = Depends(get_current_user)) -> UserOut:
+def me(user: User = Depends(get_current_user, scope="function")) -> UserOut:
     return _user_out(user)
 
 
 @router.post("/verify-otp/", response_model=MessageOut)
-def verify_otp(data: VerifyOtpInput, db: Session = Depends(get_db)) -> MessageOut:
+def verify_otp(data: VerifyOtpInput, db: Session = Depends(get_db, scope="function")) -> MessageOut:
     otp_verify(db, email=data.email, code=data.code)
     return MessageOut(message="Compte vérifié avec succès.")
 
 
 @router.post("/resend-otp/", response_model=MessageOut)
-def resend_otp(data: ResendOtpInput, db: Session = Depends(get_db)) -> MessageOut:
+def resend_otp(data: ResendOtpInput, db: Session = Depends(get_db, scope="function")) -> MessageOut:
     user_generate_otp(db, user=user_get_by_email(db, email=data.email))
     return MessageOut(message="Nouveau code envoyé.")

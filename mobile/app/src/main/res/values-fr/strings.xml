@@ -49,7 +49,7 @@
     <string name="you_re_all_caught_up">Aucune notification en attente.</string>
     <string name="accept_invitation">Accepter l’invitation</string>
     <string name="decline">Refuser</string>
-    <string name="mark_all_as_read">Tout marquer comme lu</string>
+    <string name="mark_all_as_read">Marquer cette page comme lue</string>
     <string name="releases">Versions</string>
     <string name="upload_build">Envoyer une version</string>
     <string name="release_history">Historique des versions</string>
@@ -96,4 +96,8 @@
     <string name="publish">Publier</string>
     <string name="reopen">Rouvrir</string>
     <string name="resolve">Résoudre</string>
+    <string name="cancel_transfer">Annuler le transfert</string>
+    <string name="review_activity">Ouvrez Activité pour vérifier votre APK</string>
+    <string name="previous_page">Page précédente</string>
+    <string name="next_page">Page suivante</string>
 </resources>

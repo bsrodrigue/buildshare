@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserRef(BaseModel):
@@ -96,10 +96,11 @@ class ArtifactInput(BaseModel):
 
 class UploadIntentInput(BaseModel):
     project_id: int
-    idempotency_key: str | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class UploadIntentOut(BaseModel):
+    status: str
     job_id: UUID
     upload_url: str | None = None
 

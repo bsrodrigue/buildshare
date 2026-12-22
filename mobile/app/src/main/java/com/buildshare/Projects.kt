@@ -3,19 +3,20 @@ package com.buildshare
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 
-fun MainActivity.projects() {
+fun MainActivity.projects(offset: Int = 0) {
     page(getString(R.string.projects))
     action(getString(R.string.new_project),true) { edit("projects/",getString(R.string.new_project)) }
-    runTask({ api.list("projects/") }) { rows ->
+    runTask({ api.list("projects/", offset) }) { rows ->
         if (rows.isEmpty()) {
             label(getString(R.string.your_workspace_is_ready),22)
             label(getString(R.string.empty_projects_hint))
-        } else label(getString(R.string.projects) + "  ·  " + rows.size,18)
-        rows.forEach { row ->
+        } else label(getString(R.string.projects) + "  ·  " + minOf(rows.size,PAGE_SIZE),18)
+        rows.take(PAGE_SIZE).forEach { row ->
             card(row.text("title"),listOf(row.text("role"),row.text("description")).filter { it.isNotBlank() }.joinToString("   ·   ")) {
                 push { project(row.getInt("id")) }
             }
         }
+        pagination(offset, rows.size) { projects(it) }
     }
 }
 
@@ -35,10 +36,10 @@ fun MainActivity.manage(path: String, kind: String, row: JSONObject) {
     }
 }
 
-fun MainActivity.project(id: Int) {
+fun MainActivity.project(id: Int, offset: Int = 0) {
     page(getString(R.string.project))
     val path = "projects/$id/"
-    runTask({ api.call(path) to api.list("binaries/applications/?project_id=$id") }) { (row,apps) ->
+    runTask({ api.call(path) to api.list("binaries/applications/?project_id=$id", offset) }) { (row,apps) ->
         page(row.text("title"))
         val admin = row.text("role") == "ADMIN"
         label(row.text("description"))
@@ -46,7 +47,7 @@ fun MainActivity.project(id: Int) {
         action(getString(R.string.team_members)) { push { members(id,admin) } }
         label(getString(R.string.applications),21)
         if (apps.isEmpty()) label(getString(R.string.no_builds_yet))
-        apps.forEach { app ->
+        apps.take(PAGE_SIZE).forEach { app ->
             val latest = app.optJSONObject("latest_release")?.text("version_id") ?: getString(R.string.no_releases)
             card(app.text("title"),"${app.text("app_id")}\n$latest   ${app.text("tag")}") { push { releases(app.getInt("id")) } }
         }
@@ -54,10 +55,11 @@ fun MainActivity.project(id: Int) {
             action(getString(R.string.release_tags)) { push { tags(id) } }
             manage(path,"project",row)
         }
+        pagination(offset, apps.size) { project(id,it) }
     }
 }
 
-fun MainActivity.members(project: Int, admin: Boolean) {
+fun MainActivity.members(project: Int, admin: Boolean, offset: Int = 0) {
     page(getString(R.string.team_members))
     val path = "projects/$project/"
     if (admin) action(getString(R.string.invite_teammate),true) {
@@ -68,8 +70,8 @@ fun MainActivity.members(project: Int, admin: Boolean) {
             }.show()
         }
     }
-    runTask({ api.list(path+"members/") to api.call("auth/me/").getInt("id") }) { (people,me) ->
-        people.forEach { person ->
+    runTask({ api.list(path+"members/", offset) to api.call("auth/me/").getInt("id") }) { (people,me) ->
+        people.take(PAGE_SIZE).forEach { person ->
             val id = person.getInt("user_id")
             val email = person.text("email")
             card(email,person.text("role"))
@@ -80,24 +82,25 @@ fun MainActivity.members(project: Int, admin: Boolean) {
                 } }
             }
         }
+        pagination(offset, people.size) { members(project,admin,it) }
     }
 }
 
-fun MainActivity.inbox() {
+fun MainActivity.inbox(offset: Int = 0) {
     page(getString(R.string.inbox))
-    runTask({ api.list("projects/invitations/me/") to api.list("notifications/") }) { (invites,items) ->
+    runTask({ api.list("projects/invitations/me/", offset) to api.list("notifications/", offset) }) { (invites,items) ->
         if (invites.isEmpty() && items.isEmpty()) label(getString(R.string.you_re_all_caught_up),20)
-        invites.forEach { item ->
+        invites.take(PAGE_SIZE).forEach { item ->
             card(item.text("project_title"),"Invited by ${item.text("inviter")} as ${item.text("role")}")
             val path = "projects/invitations/${item.text("id")}/"
             action(getString(R.string.accept_invitation),true) { mutate(path+"accept/") }
             action(getString(R.string.decline)) { mutate(path+"reject/") }
         }
-        val unread = items.filter { it.isNull("read_at") }
+        val unread = items.take(PAGE_SIZE).filter { it.isNull("read_at") }
         if (unread.isNotEmpty()) action(getString(R.string.mark_all_as_read)) {
             mutate("notifications/bulk_mark_as_read/","POST",json("notification_ids" to unread.map { it.text("id") }))
         }
-        items.forEach { item ->
+        items.take(PAGE_SIZE).forEach { item ->
             val prefix = if (item.isNull("read_at")) "●  " else ""
             card(prefix+item.text("title"),item.text("body")) {
                 mutate("notifications/${item.text("id")}/mark_as_read/") {
@@ -106,5 +109,6 @@ fun MainActivity.inbox() {
                 }
             }
         }
+        pagination(offset, maxOf(invites.size, items.size)) { inbox(it) }
     }
 }

@@ -24,10 +24,9 @@ celery_app.conf.timezone = "UTC"
 celery_app.conf.task_acks_late = True
 celery_app.conf.task_reject_on_worker_lost = True
 
-# Retries — exponential backoff, up to 3 attempts
-celery_app.conf.task_max_retries = 3
-celery_app.conf.task_default_retry_delay = 60
-celery_app.conf.task_retry_jitter = True
+celery_app.conf.beat_schedule = {
+    "recover-uploads": {"task": "app.tasks.binary_processing.recover_jobs", "schedule": 60.0}
+}
 
 # Suppress deprecation warning about cancelling tasks on connection loss
 celery_app.conf.worker_cancel_long_running_tasks_on_connection_loss = True

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.errors import AppErrorRoute
@@ -53,10 +53,15 @@ def _message_out(m: BugMessage) -> BugMessageOut:
 @router.get("/releases/{release_id}/bugs/", response_model=list[BugReportOut])
 def list_bugs(
     release_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[BugReportOut]:
-    return [_bug_out(b) for b in feedback.bug_list(db, user=user, release_id=release_id)]
+    return [
+        _bug_out(b)
+        for b in feedback.bug_list(db, limit=limit, offset=offset, user=user, release_id=release_id)
+    ]
 
 
 @router.post(
@@ -65,8 +70,8 @@ def list_bugs(
 def create_bug(
     release_id: int,
     data: BugReportInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> BugReportOut:
     release = binary_service.release_find(db, release_id=release_id)
     bug = feedback.bug_create(db, user=user, release=release, description=data.description)
@@ -76,8 +81,8 @@ def create_bug(
 @router.get("/bugs/{bug_id}/", response_model=BugReportOut)
 def get_bug(
     bug_id: uuid.UUID,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> BugReportOut:
     return _bug_out(feedback.bug_get(db, user=user, bug_id=bug_id))
 
@@ -86,8 +91,8 @@ def get_bug(
 def patch_bug(
     bug_id: uuid.UUID,
     data: BugReportPatchInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> BugReportOut:
     bug = feedback.bug_update(db, user=user, bug_id=bug_id, description=data.description)
     return _bug_out(bug)
@@ -97,8 +102,8 @@ def patch_bug(
 def transition_bug(
     bug_id: uuid.UUID,
     transition: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> BugReportOut:
     bug = feedback.bug_find(db, bug_id=bug_id)
     bug = feedback.bug_transition(db, bug=bug, transition_name=transition, user=user)
@@ -108,10 +113,15 @@ def transition_bug(
 @router.get("/bugs/{bug_id}/messages/", response_model=list[BugMessageOut])
 def list_bug_messages(
     bug_id: uuid.UUID,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> list[BugMessageOut]:
-    return [_message_out(m) for m in feedback.bug_message_list(db, user=user, bug_id=bug_id)]
+    return [
+        _message_out(m)
+        for m in feedback.bug_message_list(db, limit=limit, offset=offset, user=user, bug_id=bug_id)
+    ]
 
 
 @router.post(
@@ -120,8 +130,8 @@ def list_bug_messages(
 def create_bug_message(
     bug_id: uuid.UUID,
     data: BugMessageInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user, scope="function"),
+    db: Session = Depends(get_db, scope="function"),
 ) -> BugMessageOut:
     bug = feedback.bug_find(db, bug_id=bug_id)
     return _message_out(feedback.bug_message_create(db, bug=bug, user=user, text=data.text))

@@ -87,6 +87,7 @@ def user_create(
 
 
 def user_generate_otp(db: Session, *, user: User) -> OneTimePassword:
+    db.execute(update(User).where(User.id == user.id).values(is_verified=User.is_verified))
     stmt = (
         update(OneTimePassword)
         .where(OneTimePassword.user_id == user.id, OneTimePassword.is_used.is_(False))
@@ -94,9 +95,22 @@ def user_generate_otp(db: Session, *, user: User) -> OneTimePassword:
     )
     db.execute(stmt)
 
+    for _ in range(8):
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if (
+            db.scalar(
+                select(OneTimePassword.id).where(
+                    OneTimePassword.user_id == user.id, OneTimePassword.code == code
+                )
+            )
+            is None
+        ):
+            break
+    else:
+        raise AppError("Could not generate a new code.")
     otp = OneTimePassword(
         user_id=user.id,
-        code=f"{secrets.randbelow(1_000_000):06d}",
+        code=code,
         expires_at=datetime.now(UTC) + timedelta(minutes=15),
     )
     db.add(otp)
@@ -132,17 +146,21 @@ def user_get_by_email(db: Session, *, email: str) -> User:
 
 def otp_verify(db: Session, *, email: str, code: str) -> None:
     user = user_get_by_email(db, email=email)
-    otp = db.execute(
-        select(OneTimePassword).where(
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    otp = db.scalar(
+        update(OneTimePassword)
+        .where(
             OneTimePassword.user_id == user.id,
             OneTimePassword.code == code,
             OneTimePassword.is_used.is_(False),
             OneTimePassword.expires_at > datetime.now(UTC),
         )
-    ).scalar_one_or_none()
+        .values(is_used=True)
+        .returning(OneTimePassword.id)
+        .execution_options(synchronize_session=False)
+    )
     if not otp:
         raise AppError("Code invalide ou expiré.", ErrorCode.VALIDATION_ERROR)
 
-    otp.is_used = True
     user.is_verified = True
     db.flush()

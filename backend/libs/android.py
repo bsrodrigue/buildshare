@@ -57,7 +57,7 @@ class AndroidBinaryService:
                 fingerprint = str(certs[0].sha256_fingerprint)
                 return fingerprint.replace(":", "").replace(" ", "").lower()
         except Exception as e:
-            logger.error(f"Failed to extract signature from {path}: {e}")
+            raise ValueError("Cannot read APK signing certificate.") from e
 
         return None
 
@@ -84,7 +84,10 @@ class AndroidBinaryService:
         Extracts all relevant metadata from an Android binary.
         """
         # We use pyaxmlparser for basic metadata as it's often faster
-        py_apk = PyAXMLAPK(str(path))
+        try:
+            py_apk = PyAXMLAPK(str(path))
+        except (zipfile.BadZipFile, KeyError, IndexError, AttributeError) as exc:
+            raise ValueError("Cannot read APK archive or manifest.") from exc
 
         package_name = py_apk.package
         version_code = int(py_apk.version_code) if py_apk.version_code else 0

@@ -15,6 +15,8 @@ fun MainActivity.review(result: JSONObject) {
         }
         val title = field(getString(R.string.application_title_optional))
         val details = field(getString(R.string.description_optional))
+        title.id = R.id.review_title
+        details.id = R.id.review_details
         fun publish(resolution: JSONObject? = null) {
             val data = json("job_id" to result.text("job_id"),"title" to title.text.toString().trim(),"description" to details.text.toString())
             if (resolution != null) data.put("resolution",resolution)
@@ -39,11 +41,11 @@ fun MainActivity.review(result: JSONObject) {
     }
 }
 
-fun MainActivity.activityFeed() {
+fun MainActivity.activityFeed(offset: Int = 0) {
     page(getString(R.string.activity))
-    runTask({ api.list("binaries/jobs/") }) { jobs ->
+    runTask({ api.list("binaries/jobs/", offset) }) { jobs ->
         if (jobs.isEmpty()) label(getString(R.string.your_uploads_will_appear_here),18)
-        jobs.forEach { job ->
+        jobs.take(PAGE_SIZE).forEach { job ->
             val result = job.optJSONObject("output_data")
             val id = result?.optInt("application_id") ?: 0
             val title = job.text("app_title").ifEmpty { getString(R.string.apk_upload) }
@@ -51,12 +53,16 @@ fun MainActivity.activityFeed() {
             card("$title   ·   $status",job.text("created_at").take(16).replace('T',' ')+"  "+job.text("error_message")) {
                 when {
                     id > 0 -> push { releases(id) }
-                    status == "PENDING" -> runTask({
+                    status == "ANALYZED" -> runTask({
                         api.call("binaries/analyze-apk/${job.text("id")}/", "POST")
                     }) { review(it) }
                     else -> refresh()
                 }
             }
+            if (status in listOf("PENDING","ANALYZED","QUEUED","STARTED","RETRYING")) {
+                action(getString(R.string.cancel)) { mutate("binaries/jobs/${job.text("id")}/cancel/") }
+            }
         }
+        pagination(offset, jobs.size) { activityFeed(it) }
     }
 }

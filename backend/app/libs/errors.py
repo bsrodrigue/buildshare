@@ -5,6 +5,9 @@ from typing import Any
 
 
 class ErrorCode(StrEnum):
+    STALE_UPLOAD = "upload_changed"
+    UNAVAILABLE = "temporarily_unavailable"
+    INTERNAL = "internal_error"
     VALIDATION_ERROR = "gen_val_001"
     UNIQUE_CONSTRAINT_VIOLATED = "gen_val_002"
     RESOURCE_NOT_FOUND = "gen_val_003"

@@ -7,6 +7,7 @@ from app.distribution.metadata import AndroidMetadata
 from app.libs.errors import AppError
 from app.models.binary import Application, Artifact, Release
 from app.models.user import User
+from app.projects.application import lock_project
 
 
 def candidates(
@@ -42,6 +43,7 @@ def register_build(
     title: str | None,
     description: str | None,
 ) -> tuple[Application, Release, Artifact]:
+    lock_project(db, project_id)
     apps, choice = candidates(db, project_id, metadata.package_name, metadata.signature_hash)
     target = choice.resolve(resolution.get("action"), resolution.get("application_id"))
     if target is None:

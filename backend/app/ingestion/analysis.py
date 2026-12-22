@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.distribution.catalog import candidates, release_by_version
 from app.distribution.domain import has_build
 from app.ingestion.application import job_find
 from app.ingestion.contracts import AnalysisResult, ApkParser, AppConflictInfo
-from app.ingestion.files import staged_apk
+from app.ingestion.files import read_apk, staged_apk
 from app.libs.errors import AppError, ErrorCode
 from app.libs.storage import StorageBackend
+from app.models.task_job import TaskJob
 from app.models.user import User
 from app.projects.application import check_is_project_admin, project_find
 
@@ -27,12 +29,23 @@ def binary_analyze(
     project = project_find(db, project_id=project_id)
     check_is_project_admin(db, user=user, project=project)
 
+    if job.status not in ("PENDING", "ANALYZED"):
+        raise AppError("Upload already queued.")
+    db.commit()
     with staged_apk(storage, r2_path) as path:
-        try:
-            metadata = parser.parse_metadata(path)
-        except ValueError as exc:
-            raise AppError("Invalid APK", ErrorCode.INVALID_BINARY_FORMAT) from exc
+        metadata = read_apk(parser, path)
 
+    if job.input_data.get("hash", metadata.file_hash) != metadata.file_hash:
+        raise AppError("APK changed. Start a new upload.", ErrorCode.STALE_UPLOAD)
+    if job.status == "PENDING":
+        changed = db.scalar(
+            update(TaskJob)
+            .where(TaskJob.id == job.id, TaskJob.status == "PENDING")
+            .values(status="ANALYZED", input_data={**job.input_data, "hash": metadata.file_hash})
+            .returning(TaskJob.id)
+        )
+        if not changed:
+            raise AppError("Upload changed. Refresh the job.", ErrorCode.STALE_UPLOAD)
     apps, choice = candidates(db, project_id, metadata.package_name, metadata.signature_hash)
 
     def info(key: int) -> AppConflictInfo:

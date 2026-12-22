@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from app.services.auth import create_access_token, create_refresh_token
+from app.identity.application import create_access_token, create_refresh_token
 
 
 class TestRegister:
@@ -88,7 +88,8 @@ class TestRefresh:
 
 
 class TestVerifyOtp:
-    def test_verify_otp_success(self, client: TestClient, register_data: dict):
+    def test_verify_otp_success(self, client: TestClient, register_data: dict, monkeypatch):
+        monkeypatch.setattr("app.identity.application.secrets.randbelow", lambda _: 123456)
         client.post("/api/auth/register/", json=register_data)
         response = client.post(
             "/api/auth/verify-otp/",
@@ -100,7 +101,7 @@ class TestVerifyOtp:
         client.post("/api/auth/register/", json=register_data)
         response = client.post(
             "/api/auth/verify-otp/",
-            json={"email": "test@example.com", "code": "000000"},
+            json={"email": "test@example.com", "code": "invalid"},
         )
         assert response.status_code == 400
 
@@ -110,3 +111,15 @@ class TestVerifyOtp:
             json={"email": "nobody@example.com", "code": "123456"},
         )
         assert response.status_code == 404
+
+
+def test_resend_replaces_otp(client, register_data, monkeypatch):
+    codes = iter([123456, 654321])
+    monkeypatch.setattr("app.identity.application.secrets.randbelow", lambda _: next(codes))
+    client.post("/api/auth/register/", json=register_data)
+    email = {"email": register_data["email"]}
+    assert client.post("/api/auth/resend-otp/", json=email).status_code == 200
+    for code, status in [("123456", 400), ("654321", 200), ("654321", 400)]:
+        assert (
+            client.post("/api/auth/verify-otp/", json={**email, "code": code}).status_code == status
+        )

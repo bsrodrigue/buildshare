@@ -1,0 +1,9 @@
+<resources>
+    <style name="BuildShare" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/brand</item>
+        <item name="colorOnPrimary">@color/on_brand</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <color name="brand">#324DC5</color>
+    <color name="on_brand">#FFFFFF</color>
+</resources>

@@ -5,10 +5,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.identity.application import decode_token, get_user_by_id
+from app.infrastructure.storage import get_storage_backend
 from app.libs.errors import AppError, ErrorCode
+from app.libs.storage import StorageBackend
 from app.models.user import User
-from app.services.auth import decode_token, get_user_by_id
-from app.services.storage import StorageBackend, get_storage_backend
 
 security = HTTPBearer()
 

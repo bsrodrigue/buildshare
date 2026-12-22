@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import traceback
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -8,15 +9,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, binaries, notifications, projects
+from app.api import auth, binaries, feedback, ingestion, notifications, projects
 from app.config import settings
-from app.landing import router as landing_router
 from app.database import init_db
+from app.landing import router as landing_router
 from app.libs.errors import AppError, ErrorCode
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_db()
     yield
 
@@ -70,9 +71,11 @@ app.include_router(landing_router)
 app.include_router(auth.router)
 app.include_router(projects.router)
 app.include_router(binaries.router)
+app.include_router(ingestion.router)
+app.include_router(feedback.router)
 app.include_router(notifications.router)
 
 
 @app.get("/api/")
-async def root():
+async def root() -> dict[str, str]:
     return {"message": "BuildShare API", "version": "1.0.0"}

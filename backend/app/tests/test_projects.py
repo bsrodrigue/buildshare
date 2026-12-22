@@ -3,9 +3,9 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.identity.application import create_access_token
 from app.models.project import Project
 from app.models.user import User, UserProfile
-from app.services.auth import create_access_token
 
 
 class TestListProjects:

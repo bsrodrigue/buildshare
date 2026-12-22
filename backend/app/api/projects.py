@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 from app.api.errors import AppErrorRoute
 from app.database import get_db
 from app.dependencies import get_current_user
-from app.models.project import Project
+from app.identity.application import get_user_by_id
+from app.models.project import Project, ProjectInvitation
 from app.models.user import User
+from app.projects import application as project_service
 from app.schemas.project import (
     ProjectInput,
     ProjectInvitationInput,
@@ -18,8 +20,6 @@ from app.schemas.project import (
     ProjectOut,
     StatusOut,
 )
-from app.services import project as project_service
-from app.services.auth import get_user_by_id
 
 router = APIRouter(prefix="/api/projects", tags=["projects"], route_class=AppErrorRoute)
 
@@ -34,7 +34,7 @@ def _project_out(db: Session, user: User, project: Project) -> ProjectOut:
     )
 
 
-def _invitation_out(inv, inviter_email: str) -> ProjectInvitationOut:
+def _invitation_out(inv: ProjectInvitation, inviter_email: str) -> ProjectInvitationOut:
     return ProjectInvitationOut(
         id=inv.id,
         project=inv.project_id,
@@ -51,7 +51,7 @@ def _invitation_out(inv, inviter_email: str) -> ProjectInvitationOut:
 def list_projects(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ProjectOut]:
     return [_project_out(db, user, p) for p in project_service.project_list(db, user=user)]
 
 
@@ -60,7 +60,7 @@ def create_project(
     data: ProjectInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ProjectOut:
     project = project_service.project_create(
         db, title=data.title, description=data.description, user=user
     )
@@ -72,7 +72,7 @@ def get_project(
     project_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ProjectOut:
     project = project_service.project_get(db, user=user, project_id=project_id)
     return _project_out(db, user, project)
 
@@ -83,7 +83,7 @@ def update_project(
     data: ProjectInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ProjectOut:
     project = project_service.project_get(db, user=user, project_id=project_id)
     project = project_service.project_update(
         db, project=project, title=data.title, description=data.description, user=user
@@ -96,7 +96,7 @@ def delete_project(
     project_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> None:
     project = project_service.project_get(db, user=user, project_id=project_id)
     project_service.project_delete(db, project=project, user=user)
 
@@ -111,9 +111,8 @@ def send_invitation(
     data: ProjectInvitationInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ProjectInvitationOut:
     project = project_service.project_get(db, user=user, project_id=project_id)
-    project_service.check_is_project_admin(db, user=user, project=project)
     invitation = project_service.invitation_send(
         db, project=project, inviter=user, email=data.email, role=data.role
     )
@@ -124,7 +123,7 @@ def send_invitation(
 def list_my_invitations(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ProjectInvitationOut]:
     return [
         _invitation_out(inv, inv.inviter.email if inv.inviter else "")
         for inv in project_service.invitation_list_pending(db, user=user)
@@ -137,7 +136,7 @@ def handle_invitation(
     action: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> StatusOut:
     result = project_service.invitation_respond(
         db, user=user, invitation_id=invitation_id, action=action
     )
@@ -149,7 +148,7 @@ def list_members(
     project_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ProjectMemberOut]:
     return [
         ProjectMemberOut(
             user_id=p.user_id,
@@ -169,7 +168,7 @@ def revoke_membership(
     user_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> None:
     project = project_service.project_get(db, user=user, project_id=project_id)
     target_user = get_user_by_id(db, user_id)
     project_service.project_membership_revoke(db, project=project, user=target_user, actor=user)

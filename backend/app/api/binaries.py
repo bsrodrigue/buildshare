@@ -1,45 +1,30 @@
 from __future__ import annotations
 
-import uuid
-from pathlib import Path
+from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.errors import AppErrorRoute
 from app.database import get_db
 from app.dependencies import get_current_user, get_storage
-from app.models.binary import Application, BugMessage, BugReport, Release
+from app.distribution import application as binary_service
+from app.libs.storage import StorageBackend
+from app.models.binary import Application, Artifact, Release
 from app.models.user import User
+from app.projects.application import get_user_role_in_project, project_find
 from app.schemas.binary import (
-    AnalysisResult,
     ApplicationInput,
     ApplicationOut,
     ApplicationUpdateInput,
     ArtifactInput,
     ArtifactOut,
-    BugMessageInput,
-    BugMessageOut,
-    BugReportInput,
-    BugReportOut,
-    BugReportPatchInput,
-    MessageOut,
-    ProcessAPKWithResolution,
     ReleaseOut,
     ReleasePatchInput,
     ReleaseTagInput,
     ReleaseTagOut,
-    TaskJobOut,
-    UploadIntentInput,
-    UploadIntentOut,
-    UserRef,
 )
-from app.services import binary as binary_service
-from app.services import task_job as job_service
-from app.services.project import get_user_role_in_project, project_find
-from app.services.storage import StorageBackend
-from app.tasks.binary_processing import process_apk_task
 
 router = APIRouter(prefix="/api/binaries", tags=["binaries"], route_class=AppErrorRoute)
 
@@ -53,17 +38,6 @@ def _missing_param(name: str) -> HTTPException:
     )
 
 
-def _job_uuid(job_id: str) -> uuid.UUID:
-    try:
-        return uuid.UUID(job_id)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid job ID format.") from None
-
-
-def _user_ref(u: User) -> UserRef:
-    return UserRef(id=u.id, email=u.email, first_name=u.first_name, last_name=u.last_name)
-
-
 def _app_out(db: Session, user: User, app: Application) -> ApplicationOut:
     latest = binary_service.application_latest_release(app)
     return ApplicationOut(
@@ -71,6 +45,9 @@ def _app_out(db: Session, user: User, app: Application) -> ApplicationOut:
         project=app.project_id,
         project_role=get_user_role_in_project(db, user, app.project),
         app_id=app.app_id,
+        app_signature=app.app_signature,
+        tag=app.tag,
+        is_debuggable=app.is_debuggable,
         title=app.title,
         description=app.description,
         created_at=app.created_at,
@@ -97,7 +74,7 @@ def _release_out(r: Release) -> ReleaseOut:
     )
 
 
-def _artifact_out(a) -> ArtifactOut:
+def _artifact_out(a: Artifact) -> ArtifactOut:
     return ArtifactOut(
         id=a.id,
         file=a.file_path,
@@ -105,25 +82,6 @@ def _artifact_out(a) -> ArtifactOut:
         hash=a.hash,
         size=a.size,
         created_at=a.created_at,
-    )
-
-
-def _bug_out(b: BugReport) -> BugReportOut:
-    return BugReportOut(
-        id=b.id,
-        release=b.release_id,
-        reporter=_user_ref(b.reporter) if b.reporter else None,
-        description=b.description,
-        status=b.status,
-        status_display=b.status,
-        messages_count=len(b.messages),
-        created_at=b.created_at,
-    )
-
-
-def _message_out(m: BugMessage) -> BugMessageOut:
-    return BugMessageOut(
-        id=m.id, user=_user_ref(m.user) if m.user else None, text=m.text, created_at=m.created_at
     )
 
 
@@ -135,7 +93,7 @@ def list_applications(
     project_id: int | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ApplicationOut]:
     if not project_id:
         raise _missing_param("project_id")
     apps = binary_service.application_list_for_user(db, user=user, project_id=project_id)
@@ -147,7 +105,7 @@ def create_application(
     data: ApplicationInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ApplicationOut:
     project = project_find(db, project_id=data.project_id)
     app = binary_service.application_create(
         db,
@@ -166,7 +124,7 @@ def get_application(
     application_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ApplicationOut:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     return _app_out(db, user, app)
 
@@ -177,7 +135,7 @@ def update_application(
     data: ApplicationUpdateInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ApplicationOut:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     app = binary_service.application_update(
         db,
@@ -194,7 +152,7 @@ def delete_application(
     application_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> None:
     app = binary_service.application_get(db, user=user, application_id=application_id)
     binary_service.application_delete(db, application=app, user=user)
 
@@ -207,7 +165,7 @@ def list_releases(
     application_id: int | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ReleaseOut]:
     if not application_id:
         raise _missing_param("application_id")
     releases = binary_service.release_list(db, user=user, application_id=application_id)
@@ -219,7 +177,7 @@ def get_release(
     release_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ReleaseOut:
     return _release_out(binary_service.release_get(db, user=user, release_id=release_id))
 
 
@@ -229,7 +187,7 @@ def patch_release(
     data: ReleasePatchInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ReleaseOut:
     if data.tag_ids is not None:
         release = binary_service.release_set_tags(
             db, user=user, release_id=release_id, tag_ids=data.tag_ids
@@ -237,165 +195,6 @@ def patch_release(
     else:
         release = binary_service.release_get(db, user=user, release_id=release_id)
     return _release_out(release)
-
-
-# --- Upload / processing jobs ---
-
-
-@router.post("/upload-intent/", response_model=UploadIntentOut, status_code=status.HTTP_201_CREATED)
-def create_upload_intent(
-    data: UploadIntentInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-    storage: StorageBackend = Depends(get_storage),
-):
-    job, upload_url = job_service.upload_intent_create(
-        db,
-        user=user,
-        project_id=data.project_id,
-        idempotency_key=data.idempotency_key,
-        storage=storage,
-    )
-    return UploadIntentOut(job_id=job.id, upload_url=upload_url)
-
-
-@router.post("/upload/{job_id}/", status_code=status.HTTP_204_NO_CONTENT)
-def upload_apk_direct(
-    job_id: str,
-    file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-    storage: StorageBackend = Depends(get_storage),
-):
-    job_service.job_upload(db, user=user, job_id=_job_uuid(job_id), file=file.file, storage=storage)
-
-
-@router.post("/analyze-apk/{job_id}/", response_model=AnalysisResult)
-def analyze_apk(
-    job_id: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-    storage: StorageBackend = Depends(get_storage),
-):
-    return binary_service.binary_analyze(db, user=user, job_id=_job_uuid(job_id), storage=storage)
-
-
-@router.post("/process-apk/", response_model=MessageOut, status_code=status.HTTP_202_ACCEPTED)
-def process_apk(
-    data: ProcessAPKWithResolution,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    job = job_service.job_authorize_processing(db, user=user, job_id=data.job_id)
-    process_apk_task.delay(
-        job_id=str(job.id),
-        resolution=data.resolution.model_dump() if data.resolution else {},
-    )
-    return MessageOut(message="Tâche démarrée")
-
-
-@router.get("/jobs/", response_model=list[TaskJobOut])
-def list_jobs(
-    project_id: int | None = None,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    return [
-        TaskJobOut(
-            id=j.id,
-            type=j.type,
-            status=j.status,
-            status_display=j.status,
-            error_message=j.error_message,
-            input_data=j.input_data,
-            output_data=j.output_data,
-            app_title=j.output_data.get("application_title") or j.input_data.get("title") or "",
-            started_at=j.started_at,
-            finished_at=j.finished_at,
-            created_at=j.created_at,
-        )
-        for j in job_service.job_list(db, user=user, project_id=project_id)
-    ]
-
-
-# --- Bugs ---
-
-
-@router.get("/releases/{release_id}/bugs/", response_model=list[BugReportOut])
-def list_bugs(
-    release_id: int,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    return [_bug_out(b) for b in binary_service.bug_list(db, user=user, release_id=release_id)]
-
-
-@router.post(
-    "/releases/{release_id}/bugs/", response_model=BugReportOut, status_code=status.HTTP_201_CREATED
-)
-def create_bug(
-    release_id: int,
-    data: BugReportInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    release = binary_service.release_find(db, release_id=release_id)
-    bug = binary_service.bug_create(db, user=user, release=release, description=data.description)
-    return _bug_out(bug)
-
-
-@router.get("/bugs/{bug_id}/", response_model=BugReportOut)
-def get_bug(
-    bug_id: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    return _bug_out(binary_service.bug_get(db, user=user, bug_id=bug_id))
-
-
-@router.patch("/bugs/{bug_id}/", response_model=BugReportOut)
-def patch_bug(
-    bug_id: str,
-    data: BugReportPatchInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    bug = binary_service.bug_update(db, user=user, bug_id=bug_id, description=data.description)
-    return _bug_out(bug)
-
-
-@router.post("/bugs/{bug_id}/transitions/{transition}/", response_model=BugReportOut)
-def transition_bug(
-    bug_id: str,
-    transition: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    bug = binary_service.bug_find(db, bug_id=bug_id)
-    bug = binary_service.bug_transition(db, bug=bug, transition_name=transition, user=user)
-    return _bug_out(bug)
-
-
-@router.get("/bugs/{bug_id}/messages/", response_model=list[BugMessageOut])
-def list_bug_messages(
-    bug_id: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    return [_message_out(m) for m in binary_service.bug_message_list(db, user=user, bug_id=bug_id)]
-
-
-@router.post(
-    "/bugs/{bug_id}/messages/", response_model=BugMessageOut, status_code=status.HTTP_201_CREATED
-)
-def create_bug_message(
-    bug_id: str,
-    data: BugMessageInput,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    bug = binary_service.bug_find(db, bug_id=bug_id)
-    return _message_out(binary_service.bug_message_create(db, bug=bug, user=user, text=data.text))
 
 
 # --- Tags ---
@@ -406,7 +205,7 @@ def list_tags(
     project_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[ReleaseTagOut]:
     tags = binary_service.release_tag_list(db, user=user, project_id=project_id)
     return [ReleaseTagOut(id=t.id, name=t.name, color=t.color) for t in tags]
 
@@ -421,7 +220,7 @@ def create_tag(
     data: ReleaseTagInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ReleaseTagOut:
     tag = binary_service.release_tag_create(
         db, user=user, project_id=project_id, name=data.name, color=data.color
     )
@@ -433,7 +232,7 @@ def delete_tag(
     tag_id: int,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> None:
     binary_service.release_tag_delete(db, user=user, tag_id=tag_id)
 
 
@@ -443,18 +242,26 @@ def delete_tag(
 @router.get("/artifacts/{artifact_id}/download/")
 def download_artifact(
     artifact_id: int,
+    storage: StorageBackend = Depends(get_storage),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> StreamingResponse:
     artifact = binary_service.artifact_get(db, user=user, artifact_id=artifact_id)
 
-    for path in (Path("/") / artifact.file_path, Path("media") / artifact.file_path):
-        if path.exists():
-            return FileResponse(path=path, filename=path.name)
+    try:
+        stream = storage.download(artifact.file_path)
+    except (FileNotFoundError, IsADirectoryError) as exc:
+        raise HTTPException(status_code=404, detail="APK not found") from exc
 
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail={"code": "gen_val_003", "message": "Fichier non trouvé.", "fields": {}},
+    def chunks() -> Iterator[bytes]:
+        with stream:
+            while chunk := stream.read(65536):
+                yield chunk
+
+    return StreamingResponse(
+        chunks(),
+        media_type="application/vnd.android.package-archive",
+        headers={"Content-Disposition": f'attachment; filename="build-{artifact.id}.apk"'},
     )
 
 
@@ -463,7 +270,7 @@ def upload_artifact(
     data: ArtifactInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> ArtifactOut:
     artifact = binary_service.artifact_upload(
         db,
         user=user,

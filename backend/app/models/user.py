@@ -52,7 +52,7 @@ class User(BaseModel):
         self.password = pbkdf2_sha256.hash(password)
 
     def check_password(self, password: str) -> bool:
-        return pbkdf2_sha256.verify(password, self.password)
+        return bool(pbkdf2_sha256.verify(password, self.password))
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email}>"

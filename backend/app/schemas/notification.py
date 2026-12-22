@@ -20,7 +20,7 @@ class NotificationOut(BaseModel):
 
 
 class BulkMarkReadInput(BaseModel):
-    notification_ids: list[str]
+    notification_ids: list[UUID]
 
 
 class CountOut(BaseModel):

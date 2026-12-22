@@ -16,28 +16,7 @@ Backend de la plateforme **BuildShare**, une solution de distribution d'applicat
 
 ## Architecture
 
-Le backend suit une architecture modulaire orientée domaine :
-
-```
-app/
-├── main.py              # Application FastAPI, middleware, error handlers
-├── config.py            # Configuration via pydantic-settings
-├── database.py          # Moteur SQLAlchemy et session
-├── dependencies.py      # Dépendances FastAPI (auth, DB)
-├── models/              # Modèles SQLAlchemy
-├── schemas/             # Schémas Pydantic (validation entrée/sortie)
-├── api/                 # Routeurs FastAPI
-├── services/            # Logique métier (écritures)
-├── tasks/               # Tâches Celery (processing APK)
-└── libs/                # Utilitaires (FSM, codes d'erreur)
-```
-
-### Principes
-
-- **Séparation des couches** : API (routes) → Services (logique) → Models (données)
-- **RBAC Strict** : ADMIN peut uploader/modifier, MEMBER accès lecture seule
-- **Typage explicite** : Annotations de type Python partout
-- **Documentation OpenAPI** : Générée automatiquement par FastAPI
+Voir [les domaines et leurs dépendances](ARCHITECTURE.md) et [le guide de démarrage](../README.md).
 
 ## Installation & Lancement
 
@@ -85,7 +64,7 @@ Une fois le serveur lancé :
 
 ## Variables d'environnement
 
-Copier `.env` depuis la racine du projet :
+Configurer `.env` à la racine du dépôt.
 
 | Variable                | Description                       |
 | ----------------------- | --------------------------------- |

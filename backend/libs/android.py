@@ -2,32 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import tempfile
 import zipfile
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from androguard.core.apk import APK as AndroguardAPK  # noqa: N811
 from pyaxmlparser import APK as PyAXMLAPK  # noqa: N811
 
-if TYPE_CHECKING:
-    from app.services.storage import StorageBackend
+from app.distribution.metadata import AndroidMetadata
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class AndroidMetadata:
-    package_name: str
-    version_code: int
-    version_name: str
-    app_label: str
-    signature_hash: str | None
-    is_debuggable: bool
-    architecture: str
-    file_hash: str
-    file_size: int
 
 
 class AndroidBinaryService:
@@ -72,7 +55,7 @@ class AndroidBinaryService:
                 # Get the SHA-256 fingerprint from the first certificate
                 # format is usually "AA:BB:CC..."
                 fingerprint = str(certs[0].sha256_fingerprint)
-                return fingerprint.replace(":", "").lower()
+                return fingerprint.replace(":", "").replace(" ", "").lower()
         except Exception as e:
             logger.error(f"Failed to extract signature from {path}: {e}")
 
@@ -82,7 +65,7 @@ class AndroidBinaryService:
     def is_debuggable(path: Path) -> bool:
         try:
             apk = AndroguardAPK(str(path))
-            return apk.is_debuggable()
+            return str(apk.get_attribute_value("application", "debuggable")).lower() == "true"
         except Exception as e:
             logger.error(f"Failed to extract debuggable flag from {path}: {e}")
         return False
@@ -135,13 +118,3 @@ class AndroidBinaryService:
             file_hash=file_hash,
             file_size=file_size,
         )
-
-
-class AndroidBinaryDownloader:
-    """Service to download Android binaries from remote storage."""
-
-    def download(self, storage: StorageBackend, key: str) -> Path:
-        with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as tmp_file:
-            logger.info(f"Downloading {key} to {tmp_file.name}")
-            storage.download_file(key, tmp_file.name)
-            return Path(tmp_file.name)

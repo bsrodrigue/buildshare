@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, String, Text, Uuid, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -115,7 +115,9 @@ class Artifact(BaseModel):
 class BugReport(BaseModel):
     __tablename__ = "binaries_bugreport"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(native_uuid=False), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(native_uuid=False), primary_key=True, default=uuid.uuid4
+    )
     release_id: Mapped[int] = mapped_column(ForeignKey("binaries_release.id"), nullable=False)
     reporter_id: Mapped[int] = mapped_column(ForeignKey("users_user.id"), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -136,7 +138,9 @@ class BugReport(BaseModel):
 class BugMessage(BaseModel):
     __tablename__ = "binaries_bugmessage"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(native_uuid=False), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(native_uuid=False), primary_key=True, default=uuid.uuid4
+    )
     bug_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("binaries_bugreport.id"), nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users_user.id"), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
@@ -7,8 +9,8 @@ from app.api.errors import AppErrorRoute
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.user import User
+from app.notifications import application as notification_service
 from app.schemas.notification import BulkMarkReadInput, CountOut, NotificationOut
-from app.services import notification as notification_service
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"], route_class=AppErrorRoute)
 
@@ -17,7 +19,7 @@ router = APIRouter(prefix="/api/notifications", tags=["notifications"], route_cl
 def list_notifications(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> list[NotificationOut]:
     return [
         NotificationOut(
             id=n.id,
@@ -35,13 +37,11 @@ def list_notifications(
 
 @router.post("/{notification_id}/mark_as_read/", status_code=status.HTTP_204_NO_CONTENT)
 def mark_as_read(
-    notification_id: str,
+    notification_id: UUID,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
-    notification_service.notification_mark_as_read(
-        db, user=user, notification_id=notification_id
-    )
+) -> None:
+    notification_service.notification_mark_as_read(db, user=user, notification_id=notification_id)
 
 
 @router.post("/bulk_mark_as_read/", response_model=CountOut)
@@ -49,7 +49,7 @@ def bulk_mark_as_read(
     data: BulkMarkReadInput,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-):
+) -> CountOut:
     count = notification_service.notification_bulk_mark_as_read(
         db, user=user, notification_ids=data.notification_ids
     )

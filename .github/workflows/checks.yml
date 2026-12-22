@@ -1,0 +1,39 @@
+name: BuildShare
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: ./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug
+        working-directory: mobile
+      - run: test -s mobile/app/build/outputs/apk/debug/app-debug.apk && wc -c mobile/app/build/outputs/apk/release/*.apk
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.14'
+      - working-directory: backend
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run mypy .
+          uv run pytest -q
+      - working-directory: backend
+        env:
+          BUILDSHARE_TEST_POSTGRES: postgresql+psycopg://postgres:test@localhost:5432/postgres
+        run: uv run pytest -q

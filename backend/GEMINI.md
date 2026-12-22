@@ -10,9 +10,9 @@ The backend is organized into domain modules under `app/`. Each domain follows:
 
 - `app/models/<domain>.py`: SQLAlchemy model definitions (zero business logic).
 - `app/schemas/<domain>.py`: Pydantic v2 schemas for request/response validation.
-- `app/services/<domain>.py`: **WRITE-ONLY** business logic (creating, updating, complex processing).
+- `app/<context>/application.py` contains use cases and queries. See ARCHITECTURE.md.
 - `app/api/<domain>.py`: FastAPI APIRouter with endpoint definitions.
-- `app/libs/flows.py`: FSM state machine logic (TaskJobFlow, BugReportFlow).
+- `app/ingestion/lifecycle.py` and `app/feedback/domain.py` hold state transitions.
 
 ### 1.2 Separation of Concerns
 
@@ -35,7 +35,7 @@ The backend is organized into domain modules under `app/`. Each domain follows:
 
 ### 3.1 Constraints
 
-- UniqueConstraints and CheckConstraints are defined in SQLAlchemy models but **NOT enforced at the DB level** (SQLite compatibility). Enforcement happens in service layer via explicit checks.
+- Keep database constraints in sync with application checks and Alembic migrations.
 - Idempotency is handled via `UniqueConstraint` on `(user_id, task_type, idempotency_key)` in the `task_jobs` table.
 
 ---
@@ -71,12 +71,12 @@ The global exception handler in `main.py` catches `AppError` and formats it corr
 ### 5.1 Robust Tasks
 
 - **Idempotency**: Tasks check `TaskJob` status before processing.
-- **Failure Recovery**: Always use `try...except` and call `flow.fail(error_message=str(e))`.
+- **Failure Recovery**: Rollback first and record a safe error in a separate transaction.
 - **No Silent Crashes**: Tasks must propagate errors to the `TaskJob` model.
 
 ### 5.2 Celery Configuration
 
-Celery app is defined in `app/tasks/celery_app.py` — standalone, no Django dependency. Tasks use their own SQLAlchemy engine for DB access.
+Celery app is defined in `app/tasks/celery_app.py` — standalone, no Django dependency. Tasks use the shared session factory with a fresh transaction per delivery.
 
 ---
 

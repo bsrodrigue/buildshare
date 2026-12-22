@@ -1,83 +1,30 @@
-# BuildShare Architecture & Roadmap
+# BuildShare backend boundaries
 
-## Product Vision
+BuildShare is a modular monolith. FastAPI and Celery run as separate processes using the same application code and tables. The existing HTTP paths, task name, SQLAlchemy mappings and Alembic history remain compatible.
 
-Open-source, self-hosted alternative to TestFlight for Android app distribution.
+| Context | Owns | Entry points |
+| --- | --- | --- |
+| Identity | Registration, login, tokens and one-time codes | `identity/application.py` |
+| Projects | Membership, roles, invitations and removal policy | `projects/application.py`, `projects/domain.py` |
+| Distribution | Package and certificate identity, release versions, artifact history, tags | `distribution/catalog.py`, `distribution/domain.py`, `distribution/application.py` |
+| Ingestion | Upload intent, staging, analysis and processing lifecycle | `ingestion/application.py`, `analysis.py`, `process.py`, `lifecycle.py` |
+| Feedback | Reports, transitions and messages | `feedback/application.py`, `feedback/domain.py` |
+| Notifications | Delivery, actionable invitations and read state | `notifications/delivery.py`, `notifications/application.py` |
 
-## Core Principles
+## Dependencies
 
-- **Zero-config first run**: `docker compose up` gives a working instance (PostgreSQL, RabbitMQ, Celery, FastAPI).
-- **Minimal external deps**: S3-compatible storage required; R2 is one option, not a requirement.
-- **No phone-home, no telemetry**.
-- **Clean self-host docs**: env vars, reverse proxy, backups.
+Domain policies operate on values or structural protocols. They can run without the web server, ORM, queue or storage. Application functions use SQLAlchemy sessions as the unit of work. Contexts share ORM mappings under `app/models`. Read operations and simple writes use these mappings directly.
 
-## Client Access Model
+The HTTP adapters in `app/api` handle authentication dependencies, request validation, response mapping and status codes. HTTP schemas live in `app/schemas`. Application data exchanged with the APK parser lives in `distribution/metadata.py` and `ingestion/contracts.py`. The local and S3 adapters implement `app/libs/storage.py`. The parser implementation lives in `libs/android.py`. The Celery task supplies the session factory, parser and configured storage adapter.
 
-- **Mobile client (Expo/React Native)**: Points to a backend URL configured by scanning a **QR code**.
-- **Static QR page**: The server serves a minimal static page at `/qr` (or similar) displaying a QR code encoding the server's base URL + an API token. Mobile app scans this to configure itself.
-- **CLI client (future)**: Python CLI to upload and manage APKs, also authenticated via token.
+The import test in `app/tests/test_boundaries.py` guards these dependency directions. Keep business decisions in the context that owns the rule.
 
-## Storage Strategy
+## Publishing a build
 
-Storage backends MUST be swappable via configuration — no hard dependency on any single provider.
+1. Authorize an administrator, create an upload intent, then upload using the multipart endpoint or the signed storage URL.
+2. Stage the APK in a temporary directory. Analyze only applications with the same project and package. A signature mismatch requires an explicit choice.
+3. The HTTP adapter queues a job. The worker reloads the job, checks membership, reparses the staged file and evaluates the same distribution policy against the current catalog.
+4. Store the APK at a separate artifact key and commit the catalog, notification and successful job changes together. A repeated delivery for a terminal job has no effect.
+5. A processing failure rolls back catalog writes. A separate transaction records the failed job. The temporary directory is removed on both paths.
 
-### Interface
-
-```
-StorageBackend
-├── upload(fileobj, key) -> str       # Returns public URL or object identifier
-├── download(key) -> BinaryIO
-├── delete(key)
-├── presigned_url(key, expires_in) -> str | None  # None if not supported
-└── list(prefix) -> list[str]
-```
-
-### Implementations
-
-1. **S3-compatible** (R2, MinIO, AWS S3, DigitalOcean Spaces)
-   - Uses boto3, configured via `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`
-   - Dev default: MinIO via docker-compose
-
-2. **Local filesystem** (dev / single-server)
-   - Stores under `STORAGE_LOCAL_PATH` (default: `./data/storage/`)
-   - `presigned_url` returns `None`; files served directly by the web server (or via a static route)
-
-### Configuration
-
-```env
-STORAGE_BACKEND=s3                  # s3 | local
-S3_ENDPOINT_URL=https://...
-S3_ACCESS_KEY=...
-S3_SECRET_KEY=...
-S3_BUCKET=buildshare
-STORAGE_LOCAL_PATH=./data/storage
-```
-
-## Tech Stack
-
-| Layer            | Choice                           | Rationale                              |
-| ---------------- | -------------------------------- | -------------------------------------- |
-| Web framework    | FastAPI                          | Modern, typed, auto-docs, DI           |
-| ORM              | SQLAlchemy 2.0 sync              | Pragmatic simplicity for current scale |
-| Validation       | Pydantic v2                      | Part of FastAPI, no extra dep          |
-| Auth             | JWT (python-jose)                | Stateless, light, auditable            |
-| Background tasks | Celery + RabbitMQ                | Reliable delivery at scale             |
-| DB               | PostgreSQL (prod) / SQLite (dev) | Standard choice, well-supported        |
-
-## URL Structure
-
-```
-/api/auth/...          # Register, login, refresh, OTP
-/api/projects/...      # Project CRUD, invitations, members
-/api/binaries/...      # Applications, releases, artifacts, upload, jobs
-/api/notifications/... # List, mark read
-```
-
-## Future Roadmap
-
-- [ ] Storage backend abstraction (S3 / local filesystem)
-- [ ] QR code static page for mobile client configuration
-- [ ] Python CLI client for APK upload and management
-- [ ] Docker Compose stack for one-command self-host
-- [ ] PostgreSQL migration (Alembic)
-- [ ] Release management UI enhancements
+The worker holds a row lock on PostgreSQL during publication. SQLite does not provide that locking behavior. The started state belongs to the publication transaction, so other readers may see pending until commit. Storage and SQL commits are separate. An interrupted commit can leave an unreferenced object. Upload staging keys also require a retention policy.

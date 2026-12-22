@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -8,28 +10,48 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.database import Base, get_db
 from app.dependencies import get_storage
+from app.identity.application import create_access_token
+from app.infrastructure.storage import LocalStorageBackend
 from app.main import app as _app
 from app.models.project import Project, UserProjectProfile
 from app.models.user import User, UserProfile
-from app.services.auth import create_access_token
-from app.services.storage import LocalStorageBackend
 
-TEST_DATABASE_URL = "sqlite:///:memory:"
+postgres = os.getenv("BUILDSHARE_TEST_POSTGRES")
+schema = "buildshare_test_" + uuid4().hex
+if postgres:
+    test_engine = create_engine(
+        postgres, execution_options={"schema_translate_map": {None: schema}}
+    )
+    if test_engine.dialect.name != "postgresql":
+        raise ValueError("BUILDSHARE_TEST_POSTGRES must be a PostgreSQL URL")
+else:
+    test_engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
 
-test_engine = create_engine(
-    TEST_DATABASE_URL,
-    echo=False,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+
+@pytest.fixture(scope="session", autouse=True)
+def test_schema():
+    if postgres:
+        with test_engine.begin() as conn:
+            conn.execute(CreateSchema(schema))
+    yield
+    if postgres:
+        with test_engine.begin() as conn:
+            conn.execute(DropSchema(schema, cascade=True))
+
+
 TestSessionLocal = sessionmaker(test_engine, expire_on_commit=False)
 
 
 @pytest.fixture(autouse=True)
-def setup_db() -> Generator:
+def setup_db(monkeypatch, tmp_path) -> Generator:
+    monkeypatch.setattr("app.main.init_db", lambda: None)
+    monkeypatch.setattr("app.config.settings.STORAGE_LOCAL_PATH", str(tmp_path))
     Base.metadata.create_all(bind=test_engine)
     yield
     Base.metadata.drop_all(bind=test_engine)

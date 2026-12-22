@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -109,46 +110,15 @@ class ProcessAPKInput(BaseModel):
     description: str = ""
 
 
-class AppConflictInfo(BaseModel):
-    app_id: int | None = None
-    title: str = ""
-    app_signature: str | None = None
-    tag: str | None = None
-
-
-class AnalysisResult(BaseModel):
-    job_id: UUID
-    package_name: str
-    version_code: int
-    version_name: str
-    architecture: str
-    hash: str
-    signature: str | None
-    is_debuggable: bool
-    file_size: int
-
-    app_id_exists: bool
-    signature_matches: bool | None
-    existing_app: AppConflictInfo | None = None
-    sibling_apps: list[AppConflictInfo] = []
-
-    version_code_exists: bool
-    architecture_exists: bool
-    hash_exists: bool
-
-    decisions_needed: list[str] = []
-
-
 class Resolution(BaseModel):
-    action: str  # "create_app" | "create_sibling" | "override"
+    action: Literal["create_app", "create_new_app", "create_sibling", "override"]
     application_id: int | None = None
     title: str | None = None
     description: str = ""
     tag: str | None = None
 
 
-class ProcessAPKWithResolution(BaseModel):
-    job_id: UUID
+class ProcessAPKWithResolution(ProcessAPKInput):
     resolution: Resolution | None = None
 
 

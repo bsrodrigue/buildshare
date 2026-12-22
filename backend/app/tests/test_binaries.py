@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -136,7 +135,7 @@ class TestJobs:
 
 class TestArtifactDownload:
     def test_download_not_found(self, client: TestClient, auth_headers: dict):
-        response = client.get("/api/binaries/artifacts/download/999/", headers=auth_headers)
+        response = client.get("/api/binaries/artifacts/999/download/", headers=auth_headers)
         assert response.status_code == 404
 
 
@@ -149,12 +148,12 @@ class TestAnalyzeAPK:
         )
         return resp.json()
 
-    @patch("app.services.binary.AndroidBinaryDownloader")
-    @patch("app.services.binary.AndroidBinaryService")
+    @patch("app.ingestion.analysis.staged_apk")
+    @patch("app.api.ingestion.AndroidBinaryService")
     def test_analyze_apk_new_app(
-        self, mock_service, mock_downloader, client, auth_headers, project
+        self, mock_service, mock_downloader, client, auth_headers, project, tmp_path
     ):
-        mock_downloader.return_value.download.return_value = Path("/tmp/fake.apk")
+        mock_downloader.return_value.__enter__.return_value = tmp_path / "fake.apk"
         mock_service.return_value.parse_metadata.return_value.package_name = "com.new.app"
         mock_service.return_value.parse_metadata.return_value.version_code = 1
         mock_service.return_value.parse_metadata.return_value.version_name = "1.0"
@@ -173,12 +172,12 @@ class TestAnalyzeAPK:
         assert data["version_code_exists"] is False
         assert data["decisions_needed"] == []
 
-    @patch("app.services.binary.AndroidBinaryDownloader")
-    @patch("app.services.binary.AndroidBinaryService")
+    @patch("app.ingestion.analysis.staged_apk")
+    @patch("app.api.ingestion.AndroidBinaryService")
     def test_analyze_apk_sibling_conflict(
-        self, mock_service, mock_downloader, client, auth_headers, project
+        self, mock_service, mock_downloader, client, auth_headers, project, tmp_path
     ):
-        mock_downloader.return_value.download.return_value = Path("/tmp/fake.apk")
+        mock_downloader.return_value.__enter__.return_value = tmp_path / "fake.apk"
         mock_service.return_value.parse_metadata.return_value.package_name = "com.example.app"
         mock_service.return_value.parse_metadata.return_value.version_code = 1
         mock_service.return_value.parse_metadata.return_value.version_name = "1.0"
@@ -208,12 +207,12 @@ class TestAnalyzeAPK:
         assert len(data["sibling_apps"]) == 1
         assert "app_conflict_signature" in data["decisions_needed"]
 
-    @patch("app.services.binary.AndroidBinaryDownloader")
-    @patch("app.services.binary.AndroidBinaryService")
+    @patch("app.ingestion.analysis.staged_apk")
+    @patch("app.api.ingestion.AndroidBinaryService")
     def test_analyze_apk_duplicate(
-        self, mock_service, mock_downloader, client, auth_headers, project
+        self, mock_service, mock_downloader, client, auth_headers, project, tmp_path
     ):
-        mock_downloader.return_value.download.return_value = Path("/tmp/fake.apk")
+        mock_downloader.return_value.__enter__.return_value = tmp_path / "fake.apk"
         mock_service.return_value.parse_metadata.return_value.package_name = "com.example.app"
         mock_service.return_value.parse_metadata.return_value.version_code = 1
         mock_service.return_value.parse_metadata.return_value.version_name = "1.0"
@@ -249,7 +248,7 @@ class TestProcessAPK:
         )
         return resp.json()
 
-    @patch("app.api.binaries.process_apk_task.delay")
+    @patch("app.api.ingestion.process_apk_task.delay")
     def test_process_apk_with_resolution(self, mock_delay, client, auth_headers, project):
         job = self._create_job(client, auth_headers, project)
         resp = client.post(
@@ -269,7 +268,7 @@ class TestProcessAPK:
         assert kwargs["resolution"]["action"] == "create_sibling"
         assert kwargs["resolution"]["tag"] == "debug"
 
-    @patch("app.api.binaries.process_apk_task.delay")
+    @patch("app.api.ingestion.process_apk_task.delay")
     def test_process_apk_without_resolution(self, mock_delay, client, auth_headers, project):
         job = self._create_job(client, auth_headers, project)
         resp = client.post(

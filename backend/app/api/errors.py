@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from fastapi import HTTPException, Request
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from fastapi import HTTPException, Request, Response
 from fastapi.routing import APIRoute
 
 from app.libs.errors import AppError, ErrorCode
@@ -27,10 +30,10 @@ def http_error(e: AppError) -> HTTPException:
 class AppErrorRoute(APIRoute):
     """Route class that turns service-layer AppError into the HTTP error body."""
 
-    def get_route_handler(self):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
-        async def wrapped(request: Request):
+        async def wrapped(request: Request) -> Response:
             try:
                 return await handler(request)
             except AppError as e:

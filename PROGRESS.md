@@ -1,3 +1,7 @@
+# Current implementation
+
+See [architecture](backend/ARCHITECTURE.md) and [native Android setup](mobile/README.md). The following checklist records the initial upload design.
+
 # Progress Log
 
 ## 2026-07-11 — Upload flow redesign
@@ -24,16 +28,16 @@ Make the APK upload flow interactive: validate metadata against DB first, then l
 | `version_code` exists, `arch` exists, `hash` same | reject (no changes) |
 
 ### Files changed
-- [ ] `app/models/binary.py` — add tag, drop arch constraint
-- [ ] `app/schemas/binary.py` — add tag, analysis response, process input
-- [ ] `app/api/binaries.py` — add analyze endpoint, update process endpoint
-- [ ] `app/tasks/binary_processing.py` — handle resolution branches
-- [ ] `app/tests/test_binaries.py` — new tests for analyze + resolution flow
+- [x] `app/models/binary.py` — add tag, drop arch constraint
+- [x] `app/schemas/binary.py` — add tag, analysis response, process input
+- [x] `app/api/binaries.py` — add analyze endpoint, update process endpoint
+- [x] `app/distribution/catalog.py` — handle resolution branches
+- [x] `app/tests/test_binaries.py` — new tests for analyze + resolution flow
 
 ### Status
 - [x] PROGRESS.md created
-- [ ] Model changes
-- [ ] Schema changes
-- [ ] API endpoints
-- [ ] Celery task
-- [ ] Tests
+- [x] Model changes
+- [x] Schema changes
+- [x] API endpoints
+- [x] Celery task
+- [x] Tests
